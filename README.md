@@ -17,7 +17,7 @@ OpenManipulator-X를 ROS 2 Jazzy에서 켜고, 끄고, 움직이는 스크립트
 | `hand_teleop_cpp.sh` | 손 따라 움직이기의 제어 부분을 C++ 노드(`hand_teleop_controller`)로 돌림. 팔꿈치 특이점 앞의 높이까지만 씀. [아래](#손-따라-움직이기-c-제어) 참고 |
 | `teleop_pose.json` | 텔레오퍼레이션 기준 자세(손이 화면 가운데일 때). 위아래 ±13cm 범위가 대칭이 되도록 고른 자세 |
 | `stop.sh` | 다른 터미널에서 bringup을 안전하게 종료 |
-| `go_home.py` | 팔 4축을 `home.json` 자세로 이동 (그리퍼는 그대로) |
+| `go_home.py` | 팔 4축을 `home.json` 자세로 이동 (그리퍼는 그대로). C++ 판은 `go_home`([아래](#홈-이동-c-go_home)) |
 | `home.json` | 홈 자세 (joint1~4, rad) |
 | `ready.json` | 브링업 자세 (bringup이 켜질 때 팔이 가는 자세). 손 따라가기의 검지 제스처 목표 |
 | `dance.py` | 춤 동작 실행 후 홈 자세로 복귀 |
@@ -115,7 +115,7 @@ hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세�
    ```bash
    cd ~/mr_crab_ws
    source env.sh
-   python3 go_home.py   # 홈 자세로 이동
+   python3 go_home.py   # 홈 자세로 이동 (C++ 판: ros2 run mr_crab_control go_home home.json)
    python3 dance.py     # 춤 (약 22초, 끝나면 홈으로 복귀)
    ```
 
@@ -244,3 +244,27 @@ OMX_CTRL_ARGS="-p z_range:=0.1 -p pan_sign:=1.0" ./hand_teleop_cpp.sh   # 제어
 - 기본 범위(`z_range` 0.08)에서는 팔꿈치 지표가 0.65 아래로 내려가지 않아(13 cm에서도 0.31) **원본과 동작이 같습니다**. 범위를 크게 하면 원본도 팔이 완전히 펴집니다. 비교 스크립트의 `z_range 0.25`에서 원본은 지표 0.0000까지, C++은 0.1002에서 멈췄습니다.
 - 특이점 한계를 끄면 원본 `control()`과 매 프레임 같은 명령을 냅니다(`z_range` 0.08, 0.13, 0.25 모두 차이 0, `compare_with_python.py`).
 - **아직 실제 로봇으로는 확인하지 않았습니다.** 처음에는 `--dry-run`으로 화면의 `[C++] yaw … z …`를 보고, 팔 주변을 비운 뒤 손을 천천히 움직이세요.
+
+### 홈 이동: C++ go_home
+
+`go_home.py`를 C++ 실행 파일 `go_home`으로 옮겼습니다(`cpp/mr_crab_control/src/go_home.cpp`). 순서, 시간 제한, 종료 코드가 같습니다. 가장 많이 움직이는 관절이 0.35 rad/s로 가도록 시간을 정하고 3~20초로 자르며, 0.02 rad 안이면 이미 홈으로 봅니다.
+
+```bash
+./build_cpp.sh                                    # 처음 한 번
+ros2 run mr_crab_control go_home home.json        # 홈으로 이동 (다른 자세 파일도 됨)
+ros2 run mr_crab_control go_home home.json --ros-args -p max_speed:=0.2   # 더 천천히
+GO_HOME_CPP=1 ./bringup.sh                        # bringup 종료 때 C++ go_home 으로 홈 이동
+```
+
+| 종료 코드 | 뜻 |
+|---|---|
+| 0 | 완료, 또는 이미 홈 |
+| 1 | `/joint_states` 또는 arm_controller 액션 서버 없음, 자세 파일 오류 |
+| 2 | 목표 거부 |
+| 3 | 시간 안에 끝나지 않음 |
+| 4 | 컨트롤러가 실패를 알림 (`error_code` ≠ 0, 또는 목표가 취소·중단됨) |
+| 130 | Ctrl+C·종료 신호로 중단 |
+
+- `stop.sh`는 이 코드가 0일 때만 "전원을 꺼도 됩니다"를 띄웁니다. `go_home.py`와 달리 컨트롤러가 목표를 취소·중단했는데 `error_code`가 0인 경우도 실패(4)로 봅니다.
+- bringup의 종료 경로는 안전과 직결되므로 **기본은 계속 `go_home.py`** 입니다. `GO_HOME_CPP=1`을 주고, 빌드돼 있을 때만 C++ 판을 씁니다(없으면 `go_home.py`로 돌아갑니다).
+- 이동 시간·홈 판정은 `go_home.py` 공식과 무작위 자세 5000개에서 같고, 자세 파일 읽기와 함께 단위 테스트에 있습니다. **아직 실제 로봇으로는 확인하지 않았습니다.**

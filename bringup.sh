@@ -1,6 +1,7 @@
 #!/bin/bash
 # 하드웨어 bringup. 종료 신호(Ctrl+C, stop.sh, kill, 터미널 닫힘)를 받으면 홈 자세로 천천히 이동한 뒤 종료한다.
 # 홈 이동 중 한 번 더 Ctrl+C를 누르면 이동을 중단하고 즉시 종료한다. (SIGKILL/전원 차단은 처리할 수 없다)
+# 홈 이동은 go_home.py. GO_HOME_CPP=1 ./bringup.sh 이면 C++ go_home (./build_cpp.sh 로 빌드한 경우).
 # 웹캠(C270) 노드(usb_cam)도 함께 띄운다: /camera1/image_raw. 끄려면 OMX_CAM=0 ./bringup.sh, 다른 카메라는 OMX_CAM=/dev/videoN ./bringup.sh
 # 관절 각도 + 카메라 영상 + 터미널이 있는 웹 대시보드(dashboard.py)도 띄우고 브라우저 창을 연다. 끄려면 OMX_DASH=0 ./bringup.sh (포트: OMX_DASH_PORT, 기본 8765)
 source "$(dirname "$0")/_run.sh"
@@ -70,7 +71,15 @@ shutdown() {
   STOPPING=1
   [ -n "$DASH_PID" ] && kill -USR1 "$DASH_PID" 2>/dev/null   # 홈 이동 중에는 대시보드 제어를 잠근다
   echo "[bringup] 종료 요청: 홈 자세로 이동합니다. (다시 Ctrl+C: 즉시 종료)"
-  python3 "$DIR/go_home.py" &
+  # GO_HOME_CPP=1 이면 C++ go_home (./build_cpp.sh 로 빌드된 경우만). 실제 로봇에서 확인하기 전까지는 Python 이 기본
+  GO_HOME_BIN=""
+  [ "${GO_HOME_CPP:-0}" = 1 ] && GO_HOME_BIN="$(ros2 pkg prefix mr_crab_control 2>/dev/null)/lib/mr_crab_control/go_home"
+  if [ -n "$GO_HOME_BIN" ] && [ -x "$GO_HOME_BIN" ]; then
+    "$GO_HOME_BIN" "$DIR/home.json" &
+  else
+    [ "${GO_HOME_CPP:-0}" = 1 ] && echo "[bringup] C++ go_home 이 빌드되지 않아 go_home.py 를 씁니다. (./build_cpp.sh)"
+    python3 "$DIR/go_home.py" &
+  fi
   HOME_PID=$!
   wait "$HOME_PID"
   echo $? > /tmp/mr_crab_home_status   # stop.sh가 홈 이동 성공 여부를 알리는 데 쓴다

@@ -1,6 +1,6 @@
 name: cpp
 
-# C++ 제어 패키지(cpp/mr_crab_control)를 ROS 2 Jazzy 에서 빌드하고, 시험과 원본 hand_follow.py / hand_teleop.py 와의 비교를 돌린다
+# C++ 패키지(cpp/mr_crab_control: 손 제어 노드, go_home)를 ROS 2 Jazzy 에서 빌드하고, 시험과 원본 hand_follow.py / hand_teleop.py 와의 비교를 돌린다
 on:
   push:
     paths: ["cpp/**", "hand_follow.py", "hand_teleop.py", "teleop_pose.json", ".github/workflows/cpp.yml"]
@@ -18,7 +18,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - run: apt-get update && apt-get install -y --no-install-recommends python3-colcon-common-extensions
+      - run: apt-get update && apt-get install -y --no-install-recommends python3-colcon-common-extensions ros-jazzy-control-msgs
       - name: build
         run: |
           source /opt/ros/jazzy/setup.bash

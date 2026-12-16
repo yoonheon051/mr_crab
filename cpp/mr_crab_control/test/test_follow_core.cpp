@@ -4,8 +4,11 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
+#include <string>
 
 #include "mr_crab_control/follow_core.hpp"
+#include "mr_crab_control/go_home_core.hpp"
 #include "mr_crab_control/omx_planar.hpp"
 #include "mr_crab_control/teleop_core.hpp"
 
@@ -238,6 +241,54 @@ void test_teleop_stops_before_elbow_singularity()
   CHECK(note.find("특이점") != std::string::npos);
 }
 
+// ── go_home ──
+void test_parse_pose_json()
+{
+  PoseList pose;
+  std::string err;
+  // 저장소의 home.json 과 같은 내용. 파일 순서가 지켜져야 한다 (go_home.py 도 이 순서로 joint_names 를 보낸다)
+  CHECK(parse_pose_json("{\"joint1\": 0.0399, \"joint2\": -2.0571, \"joint3\": 1.5278, \"joint4\": 0.7225}\n", pose, err));
+  CHECK(pose.size() == 4);
+  if (pose.size() == 4) {
+    CHECK(pose[0].first == "joint1" && pose[3].first == "joint4");
+    CHECK_NEAR(pose[1].second, -2.0571, 0);
+    CHECK_NEAR(pose[2].second, 1.5278, 0);
+  }
+  CHECK(parse_pose_json(" {\n  \"b\" : 1e-1 ,\"a\":-0}  ", pose, err) && pose.size() == 2 && pose[0].first == "b");
+  for (const char * bad : {"", "[]", "{}", "{\"a\": }", "{\"a\": 1,}", "{\"a\": 1} x", "{\"a\": \"1\"}",
+      "{\"a\": 1, \"a\": 2}", "{\"a\" 1}", "{\"a\": 1", "{a: 1}"})
+  {
+    err.clear();
+    CHECK(!parse_pose_json(bad, pose, err));
+    CHECK(!err.empty());
+  }
+}
+
+void test_plan_home()
+{
+  const PoseList home{{"joint1", 0.0399}, {"joint2", -2.0571}, {"joint3", 1.5278}, {"joint4", 0.7225}};
+  std::map<std::string, double> state{{"joint1", 0.0}, {"joint2", -1.0}, {"joint3", 1.0}, {"joint4", 0.0}};
+  CHECK(has_all_joints(home, state));
+  // bringup 자세 → 홈: joint2 가 1.0571 rad 로 가장 많이 움직임 → 1.0571 / 0.35 = 3.02 s
+  HomePlan plan = plan_home(home, state);
+  CHECK_NEAR(plan.delta, 1.0571, 1e-12);
+  CHECK_NEAR(plan.duration, 1.0571 / 0.35, 1e-12);
+  CHECK(!plan.already_home);
+  // 조금만 떨어져 있으면 최소 3 s, 아주 멀면 최대 20 s
+  state = {{"joint1", 0.0}, {"joint2", -2.0}, {"joint3", 1.5}, {"joint4", 0.7}};
+  CHECK_NEAR(plan_home(home, state).duration, 3.0, 0);
+  state["joint1"] = 0.0399 + 8.0;
+  CHECK_NEAR(plan_home(home, state).duration, 20.0, 0);
+  // 0.02 rad 미만이면 이미 홈 (go_home.py 와 같은 경계: delta < 0.02)
+  state = {{"joint1", 0.0399 + 0.019}, {"joint2", -2.0571}, {"joint3", 1.5278}, {"joint4", 0.7225}, {"gripper", 0.3}};
+  CHECK(plan_home(home, state).already_home);
+  state["joint3"] = 1.5278 - 0.021;
+  CHECK(!plan_home(home, state).already_home);
+  // 관절이 빠지면 has_all_joints 가 false (go_home 은 이때 이동하지 않고 1 로 끝난다)
+  state.erase("joint4");
+  CHECK(!has_all_joints(home, state));
+}
+
 }  // namespace
 
 int main()
@@ -251,6 +302,8 @@ int main()
   test_solve_ik();
   test_teleop_maps_hand_to_pose();
   test_teleop_stops_before_elbow_singularity();
+  test_parse_pose_json();
+  test_plan_home();
   if (g_fail) {
     std::printf("%d 개 실패\n", g_fail);
     return 1;
