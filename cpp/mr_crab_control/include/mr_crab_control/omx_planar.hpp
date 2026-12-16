@@ -3,7 +3,7 @@
 // joint2/3/4 는 모두 y축 회전이라 팔은 (x, z) = (앞, 위) 평면 안에서 움직인다. 값은 hand_follow.py 와 같다
 // (URDF open_manipulator_x_arm.urdf.xacro, 단위 m / rad).
 //
-// 팔꿈치 특이점 지표 (singularity_analysis 의 elbow 지표와 같은 정의):
+// 팔꿈치 특이점 지표 (singularity_analysis 의 elbow 지표와 같은 정의. 출처: https://github.com/yoonheon051/singularity_analysis):
 //   joint4 위치 p4 의 Jacobian 두 열 c2 = ∂p4/∂q2, c3 = ∂p4/∂q3 사이 각의 sin.
 //   평면에서는 c2 ⟂ r (joint2 → p4), c3 ⟂ b (joint3 → p4) 이므로 s = |r × b| / (|r||b|).
 //   팔이 완전히 펴지거나 접히면 0. 두 링크 사이 각만으로 정해지므로 q3 에만 의존한다.

@@ -84,7 +84,7 @@ flowchart TD
     D -- 그 외 --> G["손 위치·크기 필터<br/>One Euro"]
     G --> H["joint1 좌우, joint4 상하<br/>비례제어"]
     G --> I["손 크기로 앞뒤 거리<br/>joint2·3 역기구학"]
-    H & I --> J["관절 한계·최소 높이·속도 제한"]
+    H & I --> J["관절 안전 범위·최소 높이·속도 제한"]
     J --> K["목표가 바뀌었을 때만<br/>joint_trajectory 전송"]
     D -- "주먹 · 4프레임" --> L["그리퍼 닫기"]
     D -- "손 폄 · 4프레임" --> M["그리퍼 열기"]
@@ -108,7 +108,7 @@ hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세�
    ```
    웹캠(C270) 노드(usb_cam)도 같이 뜨고 영상이 `/camera1/image_raw` 토픽으로 나가며, bringup을 종료하면 함께 종료됩니다. 화면으로 보려면 `ros2 run rqt_image_view rqt_image_view`(설치 필요) 또는 RViz를 씁니다. 끄려면 `OMX_CAM=0 ./bringup.sh`, 다른 카메라는 `OMX_CAM=/dev/videoN ./bringup.sh`로 실행합니다.
    bringup이 웹 대시보드도 띄워 브라우저 창(Chrome 앱 창)이 자동으로 열립니다. 위쪽에 관절 각도(°/rad, 조작 가능)와 카메라 영상, 아래쪽에 `~/mr_crab_ws`에서 시작하는 터미널이 있고, 터미널에서는 `ros2` 명령이 바로 됩니다. 창을 닫았다면 bringup 터미널에 찍힌 `[bringup] 대시보드:` URL을 다시 열면 됩니다(토큰이 포함된 URL이며 bringup을 다시 켜면 바뀝니다). 서버는 `127.0.0.1`에만 열리고, 토큰과 Origin이 맞지 않으면 터미널 접속을 거부합니다. 끄려면 `OMX_DASH=0 ./bringup.sh`, 포트는 `OMX_DASH_PORT`(기본 8765)로 바꿉니다. 로그는 `/tmp/mr_crab_dashboard.log`입니다. 화면은 인터넷에서 xterm.js(jsdelivr CDN)를 불러오므로 오프라인이면 터미널이 표시되지 않습니다.
-   **대시보드에서 관절 조작**: 기본은 잠겨 있고 "제어 활성화"를 체크하면 슬라이더(또는 숫자 입력 후 Enter)로 각도를 바꿀 수 있습니다. 파란 선은 실제 위치, 주황 손잡이는 목표이며 손을 떼면 명령이 나갑니다. 관절은 URDF 한계로 제한되고 속도는 최대 0.6 rad/s(최소 1초)입니다. "홈 자세"는 `home.json`으로, "정지"는 제어가 꺼져 있어도 현재 위치에서 멈춥니다. bringup 종료 중 홈 이동 동안에는 제어가 잠깁니다. 테이블·물체와의 충돌은 막아 주지 않으니 팔 주변을 비우고 사용하세요.
+   **대시보드에서 관절 조작**: 기본은 잠겨 있고 "제어 활성화"를 체크하면 슬라이더(또는 숫자 입력 후 Enter)로 각도를 바꿀 수 있습니다. 파란 선은 실제 위치, 주황 손잡이는 목표이며 손을 떼면 명령이 나갑니다. 관절은 [관절 안전 범위](#관절-안전-범위)로 제한되고 속도는 최대 0.6 rad/s(최소 1초)입니다. "홈 자세"는 `home.json`으로(이 버튼만 안전 범위 제한을 건너뜁니다), "정지"는 제어가 꺼져 있어도 현재 위치에서 멈춥니다. bringup 종료 중 홈 이동 동안에는 제어가 잠깁니다. 테이블·물체와의 충돌은 막아 주지 않으니 팔 주변을 비우고 사용하세요.
    포트가 다르면 `OMX_PORT=/dev/ttyACM1 ./bringup.sh` 처럼 지정합니다.
    `dialout` 그룹이 셸에 적용되지 않았으면 스크립트가 알아서 `sg`로 감싸 실행합니다.
 3. 다른 터미널에서 동작을 실행합니다.
@@ -133,8 +133,22 @@ hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세�
 ## 주의
 
 - 동작을 실행하기 전에 팔 주변을 비우세요. 홈 자세는 접힌 자세이고, 동작 중에는 팔이 크게 회전합니다.
-- `dance.py`의 속도는 `MAX_SPEED`(기본 1.2 rad/s)로, 동작은 `STEPS`로 바꿀 수 있습니다. 관절 한계는 joint2 ±1.5, joint3 -1.5~1.4, joint4 -1.7~1.97 rad입니다.
+- `dance.py`의 속도는 `MAX_SPEED`(기본 1.2 rad/s)로, 동작은 `STEPS`로 바꿀 수 있습니다. 새 동작은 아래 관절 안전 범위 안에서 만드세요.
 - `stop.sh`는 `bringup.sh`가 켜질 때 남긴 PID 파일(`/tmp/mr_crab_bringup.pid`)로 프로세스를 찾습니다. `bringup.sh`를 거치지 않고 직접 띄운 launch는 `pkill -INT -f "ros2 launch open_manipulator_bringup"`으로 종료하세요(이때는 홈 이동을 하지 않습니다).
+
+### 관절 안전 범위
+
+관절 목표를 자를 때 쓰는 범위입니다(rad, 그리퍼는 m). 대시보드 슬라이더는 전부, hand_follow / hand_teleop(Python·C++ 모두)은 joint2~4를 씁니다(joint1은 각자의 `--pan-range`로 제한).
+
+| 관절 | 범위 |
+|---|---|
+| joint1 | -3.14 ~ 3.14 |
+| joint2 | -1.5 ~ 1.5 |
+| joint3 | -1.5 ~ 1.4 |
+| joint4 | -1.7 ~ 1.97 |
+| 그리퍼 | -0.011 ~ 0.02 |
+
+이 값은 로봇이 실제로 움직일 수 있는 범위(하드웨어·URDF 한계)가 아니라, 그보다 좁게 잡은 **소프트웨어 안전 범위**입니다. 그래서 접힌 홈 자세(`home.json`, joint2 -2.06)는 이 범위 밖이고, 홈 자세로 가는 동작(go_home, dance 마지막 복귀, 대시보드 "홈 자세")만 이 제한을 거치지 않습니다.
 
 ## 카메라 영상이 끊길 때
 
@@ -159,7 +173,7 @@ cd ~/mr_crab_ws
 - 손이 안 보이면 그리퍼와 팔 모두 그 상태로 멈춥니다.
 - **처음에는 반드시 팔 주변을 비우고 `--dry-run` 후, 손을 천천히 움직여 방향을 확인하세요.** 손을 화면 오른쪽/아래로 옮겼을 때 팔이 반대로 돌면 `--pan-sign 1`(기본 -1), `--tilt-sign -1`(기본 1)로 뒤집습니다.
 - 주요 옵션: `--gain`(기본 0.8, 클수록 빠름/흔들림), `--max-rate`(0.4 rad/s), `--deadband`(0.06), `--pan-range`(±1.5 rad), `--tilt-min/--tilt-max`(-1.0~1.5), `--no-gripper`, `--confirm`(4). 전체는 `./hand_follow.sh --help`.
-- **앞뒤 이동**: 손이 화면에서 차지하는 크기(손바닥 대각선/화면 높이)를 거리 대용으로 씁니다. 시작할 때 손 크기(15프레임 평균)를 기준으로 삼고, 손이 작아지면(멀어지면) 다가가고 커지면(가까워지면) 물러납니다. joint2·3을 평면 역기구학으로 풀어 카메라가 시선 방향으로 평행 이동하고 joint4가 기울기를 보상합니다. 시작하면 먼저 손을 원하는 거리에 두세요(기준이 정해지면 `[hand] 기준 손 크기 …` 출력). 반대로 움직이면 `--depth-sign -1`, 끄려면 `--no-depth`, 기준값을 직접 주려면 `--ref-size`. 안전장치: 허용 오차 18%, 최대 0.06m/s, 한 번의 추적에서 최대 ±0.12m, 끝점·joint4 최소 높이 0.05m, 관절 한계 도달 시 그 방향 이동 중단(화면에 `limit: …` 표시). 손을 돌리거나 기울이면 크기가 변해 팔이 조금 움직일 수 있습니다.
+- **앞뒤 이동**: 손이 화면에서 차지하는 크기(손바닥 대각선/화면 높이)를 거리 대용으로 씁니다. 시작할 때 손 크기(15프레임 평균)를 기준으로 삼고, 손이 작아지면(멀어지면) 다가가고 커지면(가까워지면) 물러납니다. joint2·3을 평면 역기구학으로 풀어 카메라가 시선 방향으로 평행 이동하고 joint4가 기울기를 보상합니다. 시작하면 먼저 손을 원하는 거리에 두세요(기준이 정해지면 `[hand] 기준 손 크기 …` 출력). 반대로 움직이면 `--depth-sign -1`, 끄려면 `--no-depth`, 기준값을 직접 주려면 `--ref-size`. 안전장치: 허용 오차 18%, 최대 0.06m/s, 한 번의 추적에서 최대 ±0.12m, 끝점·joint4 최소 높이 0.05m, [관절 안전 범위](#관절-안전-범위) 도달 시 그 방향 이동 중단(화면에 `limit: …` 표시). 손을 돌리거나 기울이면 크기가 변해 팔이 조금 움직일 수 있습니다.
 - 인식 결과 영상은 `/camera1/image_hand`로 나가고, 대시보드는 이 영상이 오면 자동으로 그것을 보여 줍니다(멈추면 1초 뒤 원래 영상). 대시보드의 슬라이더로 동시에 조작하면 서로 충돌하니 하나만 쓰세요.
 - 설치(이미 되어 있음): `pip install --target hand_libs --no-deps mediapipe`, 모델은 `models/hand_landmarker.task` (https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task). 시스템 파이썬은 건드리지 않고 `hand_libs/`에만 설치합니다.
 
@@ -183,9 +197,9 @@ flowchart LR
     CPP -- "/arm_controller/joint_trajectory" --> ARM["OpenManipulator-X"]
 ```
 
-**왜 필요한가.** 팔이 쭉 펴지는 자세(joint3 ≈ -1.385 rad)는 joint3 한계(-1.5) **안쪽**에 있는 특이점입니다. 여기서는 joint2·3을 아무리 돌려도 카메라가 더 앞으로 나가지 않습니다. 기존 `hand_follow.py`는 감쇠 최소제곱(DLS)으로 관절 속도가 튀는 것만 막을 뿐, 이 자세로 들어가는 것 자체는 막지 않습니다. `--max-travel`(0.12 m)은 손을 놓칠 때마다 다시 0부터 세므로 막아 주지 못합니다. 로봇 없이 돌려 본 결과(아래 비교 스크립트, 손이 흔들리고 멀어졌다 가까워지며 두 번 놓치는 40초, **기본 설정**)에서 기존 Python은 팔꿈치 지표가 0.0008까지(거의 완전히 펴짐) 내려갔고, C++ 노드는 0.101에서 멈췄습니다.
+**왜 필요한가.** 팔이 쭉 펴지는 자세(joint3 ≈ -1.385 rad)는 joint3 안전 범위(-1.5) **안쪽**에 있는 특이점입니다. 그래서 범위 제한만으로는 막히지 않습니다. 여기서는 joint2·3을 아무리 돌려도 카메라가 더 앞으로 나가지 않습니다. 기존 `hand_follow.py`는 감쇠 최소제곱(DLS)으로 관절 속도가 튀는 것만 막을 뿐, 이 자세로 들어가는 것 자체는 막지 않습니다. `--max-travel`(0.12 m)은 손을 놓칠 때마다 다시 0부터 세므로 막아 주지 못합니다. 로봇 없이 돌려 본 결과(아래 비교 스크립트, 손이 흔들리고 멀어졌다 가까워지며 두 번 놓치는 40초, **기본 설정**)에서 기존 Python은 팔꿈치 지표가 0.0008까지(거의 완전히 펴짐) 내려갔고, C++ 노드는 0.101에서 멈췄습니다.
 
-**무엇을 하나** ([singularity_analysis](https://github.com/yoonheon051/singularity_analysis)의 회피 컨트롤러와 같은 식을 OMX에 맞춤)
+**무엇을 하나** (특이점 계산은 [singularity_analysis](https://github.com/yoonheon051/singularity_analysis)에서 가져와 OMX에 맞춤. 자세한 출처는 [아래](#특이점-계산의-출처))
 - 팔꿈치 지표 s: joint4 위치 Jacobian의 두 열(joint2, joint3) 사이 각의 sin. 0이면 특이점이고, joint3에만 의존합니다. 평면 팔이라 손목·어깨 특이점은 해당하지 않습니다(joint1은 관절 각도로 바로 돌림).
 - s가 감속 구간(`elbow_stop` × `influence_factor` = 0.30, q3 ≈ -0.8 부근)에 들어오면 s가 줄어드는 속도를 b(s)로 제한해, 경계 `elbow_stop`(0.10, q3 ≈ -1.19)에 다가갈수록 앞으로 가는 속도가 0이 됩니다. 앞뒤 이동은 1자유도이므로 **앞으로 가는 속도만 줄이고**, 물러나는 방향과 좌우·상하는 그대로 둡니다. 이산 시간에서 경계를 넘는 걸음은 한 번 더 막습니다.
 - 감속이 걸리면 화면에 `(특이점 감속)` 또는 `limit: 특이점(팔꿈치)`이 뜨고, 노드 로그에 한 줄 남습니다.
@@ -222,7 +236,7 @@ ros2 launch realsense2_camera rs_launch.py enable_depth:=false rgb_camera.color_
 ./hand_teleop.sh --dry-run                       # 1) 인식만 확인 (기본 토픽 /camera/camera/color/image_raw)
 ./hand_teleop.sh                                 # 2) 실제 제어. C270으로 시험하려면 --topic /camera1/image_raw
 ```
-- 손이 화면 **가운데**면 팔은 기준 자세(`teleop_pose.json`), 손이 **좌우**로 가면 joint1이 회전(화면 끝에서 ±0.8rad, `--yaw-range`. 기준 자세에서 최대 ±1.2rad, `--pan-range`), **위아래**로 가면 끝점 높이가 변합니다(화면 끝에서 ±8cm, `--z-range`). 높이는 평면 역기구학으로 joint2·3을 풀고 joint4가 그리퍼 피치를 그대로 유지합니다. 모든 관절이 같은 비율로 동시에 움직이고(속도 `--max-speed` 0.5rad/s), 관절 한계·최소 높이(`--min-height`)를 넘으면 그 범위 안에서 멈춥니다.
+- 손이 화면 **가운데**면 팔은 기준 자세(`teleop_pose.json`), 손이 **좌우**로 가면 joint1이 회전(화면 끝에서 ±0.8rad, `--yaw-range`. 기준 자세에서 최대 ±1.2rad, `--pan-range`), **위아래**로 가면 끝점 높이가 변합니다(화면 끝에서 ±8cm, `--z-range`). 높이는 평면 역기구학으로 joint2·3을 풀고 joint4가 그리퍼 피치를 그대로 유지합니다. 모든 관절이 같은 비율로 동시에 움직이고(속도 `--max-speed` 0.5rad/s), [관절 안전 범위](#관절-안전-범위)·최소 높이(`--min-height`)를 넘으면 그 범위 안에서 멈춥니다.
 - **방향이 반대면**: 손을 오른쪽으로 옮겼을 때 팔이 반대로 가면 `--pan-sign 1`(기본 -1, 카메라가 로봇과 같은 방향을 볼 때), 손을 올렸는데 팔이 내려가면 `--z-sign -1`. 카메라가 로봇을 마주 보는 거울 배치면 `--pan-sign 1`일 가능성이 큽니다.
 - 가운데 위치는 `--neutral-x/--neutral-y`, 가운데 허용 범위는 `--deadzone`, 반응성은 `--smooth`(클수록 빠름)로 조절합니다.
 - 제스처는 hand_follow와 같습니다: 주먹=그리퍼 닫기, 폄=열기, 중지·약지 접고 새끼 폄=그 자리 정지(풀면 부드럽게 다시 따라감), 검지만 폄=기준 자세로 이동.
@@ -240,12 +254,12 @@ ros2 launch realsense2_camera rs_launch.py enable_depth:=false rgb_camera.color_
 OMX_CTRL_ARGS="-p z_range:=0.1 -p pan_sign:=1.0" ./hand_teleop_cpp.sh   # 제어 옵션은 노드 매개변수로 (이름은 같고 - 가 _)
 ```
 
-- **팔꿈치 특이점**: 손 위치를 자세에 바로 대응시키는 방식이라 감속 대신, 팔꿈치 지표가 `elbow_stop`(0.10)보다 작은 역기구학 해를 관절 한계처럼 거릅니다. 그러면 기존 이분 탐색이 경계 앞의 가장 높은 자세를 고르고, 화면에 `(한계: 특이점)`이 뜹니다. 끄려면 `-p avoid_elbow:=false`.
+- **팔꿈치 특이점**: 손 위치를 자세에 바로 대응시키는 방식이라 감속 대신, 팔꿈치 지표가 `elbow_stop`(0.10)보다 작은 역기구학 해를 관절 안전 범위처럼 거릅니다. 그러면 기존 이분 탐색이 경계 앞의 가장 높은 자세를 고르고, 화면에 `(한계: 특이점)`이 뜹니다. 끄려면 `-p avoid_elbow:=false`.
 - 기본 범위(`z_range` 0.08)에서는 팔꿈치 지표가 0.65 아래로 내려가지 않아(13 cm에서도 0.31) **원본과 동작이 같습니다**. 범위를 크게 하면 원본도 팔이 완전히 펴집니다. 비교 스크립트의 `z_range 0.25`에서 원본은 지표 0.0000까지, C++은 0.1002에서 멈췄습니다.
 - 특이점 한계를 끄면 원본 `control()`과 매 프레임 같은 명령을 냅니다(`z_range` 0.08, 0.13, 0.25 모두 차이 0, `compare_with_python.py`).
 - **아직 실제 로봇으로는 확인하지 않았습니다.** 처음에는 `--dry-run`으로 화면의 `[C++] yaw … z …`를 보고, 팔 주변을 비운 뒤 손을 천천히 움직이세요.
 
-### 홈 이동: C++ go_home
+## 홈 이동: C++ go_home
 
 `go_home.py`를 C++ 실행 파일 `go_home`으로 옮겼습니다(`cpp/mr_crab_control/src/go_home.cpp`). 순서, 시간 제한, 종료 코드가 같습니다. 가장 많이 움직이는 관절이 0.35 rad/s로 가도록 시간을 정하고 3~20초로 자르며, 0.02 rad 안이면 이미 홈으로 봅니다.
 
@@ -269,7 +283,7 @@ GO_HOME_CPP=1 ./bringup.sh                        # bringup 종료 때 C++ go_ho
 - bringup의 종료 경로는 안전과 직결되므로 **기본은 계속 `go_home.py`** 입니다. `GO_HOME_CPP=1`을 주고, 빌드돼 있을 때만 C++ 판을 씁니다(없으면 `go_home.py`로 돌아갑니다).
 - 이동 시간·홈 판정은 `go_home.py` 공식과 무작위 자세 5000개에서 같고, 자세 파일 읽기와 함께 단위 테스트에 있습니다. **아직 실제 로봇으로는 확인하지 않았습니다.**
 
-### 댄스: C++ dance
+## 댄스: C++ dance
 
 `dance.py`를 C++ 실행 파일 `dance`로 옮겼습니다(`cpp/mr_crab_control/src/dance.cpp`, 안무는 `src/dance_core.cpp`). 안무, 속도(1.2 rad/s, 구간 최소 0.7초), 그리퍼 시각과 값, 순서, 시간 제한이 같습니다.
 
@@ -282,3 +296,15 @@ ros2 run mr_crab_control dance home.json --ros-args -p max_speed:=0.8   # 더 �
 - 종료 코드는 go_home과 같습니다(0 완료, 1 준비 안 됨, 2 거부, 3 시간 초과, 4 컨트롤러 실패, 130 중단). `dance.py`는 컨트롤러가 실패를 알려도 0으로 끝나지만, C++ 판은 4로 끝납니다.
 - Ctrl+C로 끝내도 이미 보낸 궤적은 컨트롤러가 끝까지 실행합니다(`dance.py`와 같음). 그리퍼 명령만 더 나가지 않습니다.
 - 원본 `dance.py`를 가짜 rclpy로 끝까지 돌려 보낸 궤적과 그리퍼 일정을 잡고, C++ 결과와 시작 자세 3가지에서 비교했습니다. 궤적 시각(sec/nanosec), 자세, 그리퍼 시각·값이 모두 같습니다(`compare_with_python.py`). **아직 실제 로봇으로는 확인하지 않았습니다.**
+
+## 특이점 계산의 출처
+
+팔꿈치 특이점 관련 계산은 [yoonheon051/singularity_analysis](https://github.com/yoonheon051/singularity_analysis)에서 가져왔습니다. 원래는 6축 M0609용 ros2_control 컨트롤러(`singularity_avoidance_controller`)라 그대로 쓸 수 없어서, 식만 4축 OMX 평면 팔에 맞게 옮겼습니다.
+
+| 가져온 것 | singularity_analysis | mr_crab |
+|---|---|---|
+| 팔꿈치 특이점 지표 (위치 Jacobian 두 열 사이 각의 sin) | elbow 지표 | `cpp/mr_crab_control/include/mr_crab_control/omx_planar.hpp` `elbow_index()` |
+| 경계값 0.10 (sin 5.7°) | `ELBOW_LIMIT` | `elbow_stop` 매개변수 |
+| 속도 감쇠(velocity damper) 하한 b(s), 영향 구간·이득·탈출 이득 | `damper_bound` | `follow_core.cpp` `damper_bound()`, hand_follow 앞뒤 이동 |
+
+손목·어깨 특이점은 평면 4축 팔에는 해당하지 않아 가져오지 않았습니다. hand_teleop은 감속 대신 같은 지표와 경계값으로 역기구학 해를 거릅니다. 지표가 원래 정의와 같은지는 `test_follow_core`가 Jacobian 열로 직접 계산해 확인합니다.
