@@ -129,7 +129,7 @@ LoopResult run_far_hand(bool avoid, double seconds, double back_after = -1)
   for (int k = 0; k * dt < seconds; ++k) {
     const double t = 100.0 + k * dt;
     const double size = k < 30 ? 0.2 : (back_after > 0 && k * dt > back_after ? 0.4 : 0.1);
-    Observation o = obs_at(t, size, k == 0 ? kAbsent : 0);
+    Observation o = obs_at(t, size, k == 0 ? std::uint32_t{kAbsent} : 0u);
     o.dt = k == 0 ? 0.0 : dt;
     for (int j = 0; j < 4; ++j) {cur[j] += (cmd[j] - cur[j]) * std::min(1.0, dt / 0.08);}
     const Output out = c.step(o, &cur);
