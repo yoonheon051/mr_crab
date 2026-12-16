@@ -13,6 +13,8 @@
 - 주먹(네 손가락 모두 접힘) → 그리퍼 닫기, 손 펴기(접힌 손가락 1개 이하) → 열기. 몇 프레임 연속일 때만 바꾼다.
 - 손이 사라지면 그 자리에서 멈춘다(홈으로 가지 않는다). 종료(Ctrl+C)해도 그 자세 그대로다.
 - 인식 결과를 그린 영상은 /camera1/image_hand 로 나가고, 대시보드가 있으면 자동으로 그 영상을 보여 준다.
+- --cpp: 팔 제어(필터·좌우/상하/앞뒤·전송)를 C++ 노드 hand_follow_controller(cpp/mr_crab_control)에 맡기고, 여기서는 인식·제스처·
+  그리퍼·자세 이동만 한다. C++ 노드는 앞뒤 이동 중 팔이 완전히 펴지는 팔꿈치 특이점 앞에서 멈춘다. ./hand_follow_cpp.sh 로 실행.
 사용: ./hand_follow.sh [--dry-run] [--pan-sign -1] [--tilt-sign -1] ...   (--help 참고)
 """
 import argparse
@@ -37,9 +39,12 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, JointState
+from std_msgs.msg import Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 ARM = ["joint1", "joint2", "joint3", "joint4"]
+# --cpp: /hand_follow/observation = [t, dt, x, y, size, flags] (cpp/mr_crab_control/include/mr_crab_control/follow_core.hpp 의 ObsFlag)
+OBS_ABSENT, OBS_HOLD, OBS_PAUSED, OBS_RESYNC, OBS_STOP, OBS_DRY_RUN = 1, 2, 4, 8, 16, 32
 GRIP_OPEN, GRIP_CLOSE = 0.019, -0.006      # dance.py와 같은 값 (m)
 HFOV, VFOV = 1.05, 0.80                    # C270 대략적인 화각(rad). 화면 오차 → 각도 오차 환산용
 # 손 랜드마크 번호: 손목 0, 손가락 (끝, PIP): 검지 8/6, 중지 12/10, 약지 16/14, 새끼 20/18, 뿌리(MCP) 5/9/13/17
@@ -200,6 +205,18 @@ class HandFollow(Node):
         self.img_pub = self.create_publisher(Image, "/camera1/image_hand", qos_profile_sensor_data)
         self.grip = ActionClient(self, GripperCommand, "/gripper_controller/gripper_cmd")
         self.lm = make_landmarker(a.model, vision.RunningMode.VIDEO)
+        # --cpp: 제어는 C++ 노드가 한다. 여기서는 관측과 이벤트(정지 시작·자세 이동 끝)만 보낸다
+        self.cpp = getattr(a, "cpp", False)   # hand_teleop 은 이 옵션이 없다
+        self.cpp_event = 0                    # 다음 관측에 실어 보낼 OBS_STOP / OBS_RESYNC
+        self.cpp_note = "waiting C++ node"
+        self._cpp_seen = 0.0
+        if self.cpp:
+            self.obs_pub = self.create_publisher(Float64MultiArray, "/hand_follow/observation", 10)
+            self.create_subscription(String, "/hand_follow/controller_state", self.on_cpp_state, 10)
+
+    def on_cpp_state(self, m):
+        self.cpp_note = m.data
+        self._cpp_seen = time.monotonic()
 
     def on_joints(self, m):
         self.cur.update(zip(m.name, m.position))
@@ -351,6 +368,7 @@ class HandFollow(Node):
             self.homing, self.after_home = False, True
             self.target = {j: self.cur[j] for j in ARM}   # 도착한 자세에서 다시 시작
             self.sent = dict(self.target)
+            self.cpp_event |= OBS_RESYNC
             self.depth_pos = 0.0
             self.size = None
             print(f"[hand] {self.pose_label()} 자세 도착. 검지를 풀면 다시 따라갑니다." if arrived else
@@ -358,6 +376,8 @@ class HandFollow(Node):
 
     def control(self, raw_center, raw_size, now, dt, absent, hold=False):
         """손 위치/크기 → 필터 → 관절 목표 갱신 → (필요하면) 명령 전송. 반환: (필터된 중심, 필터된 크기, 성공 여부)."""
+        if self.cpp:
+            return self.send_observation(raw_center, raw_size, now, dt, absent, hold)
         if absent:   # 다시 보인 손은 필터를 처음부터
             for f in (self.fx, self.fy, self.fs):
                 f.reset()
@@ -387,6 +407,25 @@ class HandFollow(Node):
                            self.vel["tilt"], self.vel["depth"], *[self.target[j] for j in ARM],
                            *[self.cur[j] for j in ARM])) + f",{int(published)}\n")
         return center, size, True
+
+    def cpp_label(self, now):
+        if now - self._cpp_seen > 1.0:
+            return "[C++] no reply - hand_follow_controller running?"
+        return f"[C++] {self.cpp_note}"
+
+    def send_observation(self, raw_center, raw_size, now, dt, absent, hold):
+        """--cpp: 필터·목표 계산·전송은 C++ 노드가 한다. 반환은 control() 과 같은 꼴 (필터 전 값)."""
+        if not all(j in self.cur for j in ARM):
+            return raw_center, raw_size, False
+        flags = ((OBS_ABSENT if absent else 0) | (OBS_HOLD if hold else 0) | (OBS_PAUSED if self.homing else 0) |
+                 (OBS_DRY_RUN if self.a.dry_run else 0) | self.cpp_event)
+        self.cpp_event = 0
+        m = Float64MultiArray()
+        m.data = [float(now), float(dt), float(raw_center[0]), float(raw_center[1]), float(raw_size), float(flags)]
+        self.obs_pub.publish(m)
+        if self.target is None or absent:   # 손을 놓쳤다는 안내·정지 제스처 처리가 쓰는 표시. 실제 목표는 C++ 노드에 있다
+            self.target = {j: self.cur[j] for j in ARM}
+        return raw_center, raw_size, True
 
     def step(self, rgb):
         now = time.monotonic()
@@ -430,6 +469,7 @@ class HandFollow(Node):
                 if self.target is not None and all(j in self.cur for j in ARM):
                     self.target = {j: self.cur[j] for j in ARM}   # 지금 자세에서 바로 멈추게(목표가 앞서 있던 만큼 되돌아가지 않도록 현재 위치로)
                     self.sent = None                               # 그 목표를 즉시 컨트롤러에 전달
+                    self.cpp_event |= OBS_STOP
                 print("[hand] 정지 (중지·약지 접음) — 팔을 이 자세로 유지합니다.", flush=True)
             elif self.rel_n >= self.a.confirm and self.holding:
                 self.holding = False
@@ -452,7 +492,7 @@ class HandFollow(Node):
             cp = (int(center[0] * w), int(center[1] * h))
             cv2.circle(out, cp, 9, (0, 255, 255), 2)
             cv2.line(out, (w // 2, h // 2), cp, (0, 255, 255), 1)
-            label = f"{'HOMING ' if self.homing else 'HOME-WAIT ' if self.after_home else ''}{'HOLD ' if self.holding else ''}{'FIST' if curled >= 4 else 'OPEN' if curled <= 1 else '...'} curled={curled}  grip={'CLOSED' if self.grip_closed else 'open'}  {'' if self.a.no_depth else f'size={size:.2f}/{(self.ref or 0):.2f} '}{self.depth_note}"
+            label = f"{'HOMING ' if self.homing else 'HOME-WAIT ' if self.after_home else ''}{'HOLD ' if self.holding else ''}{'FIST' if curled >= 4 else 'OPEN' if curled <= 1 else '...'} curled={curled}  grip={'CLOSED' if self.grip_closed else 'open'}  {self.cpp_label(now) if self.cpp else ('' if self.a.no_depth else f'size={size:.2f}/{(self.ref or 0):.2f} ') + self.depth_note}"
         else:
             self.fist_n = self.open_n = 0
             self.hold_n = self.rel_n = 0
@@ -548,8 +588,22 @@ def main():
     ap.add_argument("--home-confirm", type=int, default=10, help="검지 제스처를 자세 이동으로 인정하는 연속 프레임 수 (큰 동작이라 --confirm보다 길게)")
     ap.add_argument("--home-speed", type=float, default=HOME_SPEED, help="자세 이동 속도 (rad/s)")
     ap.add_argument("--confirm", type=int, default=4, help="주먹/펴기를 인정하는 연속 프레임 수")
+    ap.add_argument("--cpp", action="store_true",
+                    help="팔 제어를 C++ 노드 hand_follow_controller 에 맡긴다 (팔꿈치 특이점 감속 포함). 보통 ./hand_follow_cpp.sh 로 실행. "
+                         "이때 제어 옵션(--gain, --max-rate, --pan-sign, --no-depth, --log …)은 여기서 쓰지 않고 노드 매개변수로 준다")
     a = ap.parse_args()
-    run(a, HandFollow, f"pan={a.pan_joint}*{a.pan_sign:+.0f} tilt={a.tilt_joint}*{a.tilt_sign:+.0f}")
+    if a.cpp:
+        control_opts = ("pan_joint", "tilt_joint", "pan_sign", "tilt_sign", "gain", "max_rate", "deadband", "pan_range",
+                        "tilt_min", "tilt_max", "no_depth", "depth_sign", "depth_gain", "max_depth_speed",
+                        "depth_deadband", "ref_size", "min_height", "max_travel", "smooth", "smooth_beta", "accel",
+                        "depth_accel", "pub_rate", "pub_eps", "horizon", "log")
+        changed = [o for o in control_opts if getattr(a, o) != ap.get_default(o)]
+        if changed:
+            print(f"[hand] --cpp 에서는 {', '.join('--' + o.replace('_', '-') for o in changed)} 를 쓰지 않습니다. "
+                  f"C++ 노드 매개변수로 주세요 (예: OMX_CTRL_ARGS='-p gain:=1.0' ./hand_follow_cpp.sh).", file=sys.stderr, flush=True)
+        a.log = None
+    run(a, HandFollow, ("C++ 제어 (hand_follow_controller)" if a.cpp else
+                        f"pan={a.pan_joint}*{a.pan_sign:+.0f} tilt={a.tilt_joint}*{a.tilt_sign:+.0f}"))
 
 
 if __name__ == "__main__":

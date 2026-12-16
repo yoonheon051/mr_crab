@@ -8,3 +8,7 @@ export ROS_DOMAIN_ID=0
 export OMX_PORT=${OMX_PORT:-/dev/ttyACM0}
 # 카메라 영상(프레임당 ~0.9MB)이 FastDDS 기본 공유메모리 세그먼트(~0.5MB)보다 커서 UDP로 밀리며 프레임이 유실되던 문제 해결 (fastdds_shm.xml)
 export FASTRTPS_DEFAULT_PROFILES_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fastdds_shm.xml"
+# C++ 패키지(./build_cpp.sh)가 빌드돼 있으면 같이 쓴다
+_MR_CRAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$_MR_CRAB_DIR/install/setup.bash" ] && source "$_MR_CRAB_DIR/install/setup.bash"
+unset _MR_CRAB_DIR
