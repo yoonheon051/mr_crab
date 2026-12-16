@@ -3,6 +3,7 @@
 //
 // 사용: replay_follow follow <avoid_elbow 0|1> <max_travel> < input.csv > output.csv
 //       replay_follow teleop <avoid_elbow 0|1> <z_range>    < input.csv > output.csv
+//       replay_follow dance <home.json> <j1> <j2> <j3> <j4>   (시작 자세에서 dance 의 궤적·그리퍼 일정을 출력)
 // input.csv : t,dt,x,y,size,flags,c1,c2,c3,c4[,p1,p2,p3,p4]
 //             c1~c4 는 첫 줄만 씀 (이후 팔은 아래 1차 지연 모델로 움직인다). p1~p4 는 teleop 기준 자세
 // output.csv: published,t1,t2,t3,t4,vp,vt,vd,note,elbow_s,cur_elbow_s
@@ -15,12 +16,47 @@
 #include <string>
 #include <vector>
 
+#include "mr_crab_control/dance_core.hpp"
 #include "mr_crab_control/follow_core.hpp"
+#include "mr_crab_control/go_home_core.hpp"
 #include "mr_crab_control/omx_planar.hpp"
 #include "mr_crab_control/teleop_core.hpp"
 
+namespace
+{
+/// 출력: "point,t,j1,j2,j3,j4" 줄들, "grip,t,position" 줄들, "total,t"
+int print_dance(int argc, char ** argv)
+{
+  if (argc < 7) {
+    std::fprintf(stderr, "사용: replay_follow dance <home.json> <j1> <j2> <j3> <j4>\n");
+    return 2;
+  }
+  mr_crab::PoseList file;
+  std::string err;
+  if (!mr_crab::load_pose_file(argv[2], file, err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  mr_crab::Pose4 home{};
+  for (const auto & kv : file) {
+    if (kv.first.size() == 6 && kv.first.compare(0, 5, "joint") == 0 && kv.first[5] >= '1' && kv.first[5] <= '4') {
+      home[kv.first[5] - '1'] = kv.second;
+    }
+  }
+  const mr_crab::Pose4 start{std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6])};
+  const auto plan = mr_crab::plan_dance(mr_crab::default_choreography(home), start);
+  for (const auto & pt : plan.points) {
+    std::printf("point,%.17g,%.17g,%.17g,%.17g,%.17g\n", pt.t, pt.pose[0], pt.pose[1], pt.pose[2], pt.pose[3]);
+  }
+  for (const auto & g : plan.grips) {std::printf("grip,%.17g,%.17g\n", g.t, g.position);}
+  std::printf("total,%.17g\n", plan.total);
+  return 0;
+}
+}  // namespace
+
 int main(int argc, char ** argv)
 {
+  if (argc > 1 && std::strcmp(argv[1], "dance") == 0) {return print_dance(argc, argv);}
   const bool teleop = argc > 1 && std::strcmp(argv[1], "teleop") == 0;
   const bool avoid = argc > 2 ? std::atoi(argv[2]) != 0 : true;
   mr_crab::Params fp;

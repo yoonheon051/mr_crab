@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 
+#include "mr_crab_control/dance_core.hpp"
 #include "mr_crab_control/follow_core.hpp"
 #include "mr_crab_control/go_home_core.hpp"
 #include "mr_crab_control/omx_planar.hpp"
@@ -289,6 +290,44 @@ void test_plan_home()
   CHECK(!has_all_joints(home, state));
 }
 
+// ── dance ──
+void test_dance_plan()
+{
+  const Pose4 home{0.0399, -2.0571, 1.5278, 0.7225};
+  const auto steps = default_choreography(home);
+  CHECK(steps.size() == 20);
+  CHECK(!steps.back().grip.has_value());   // 마지막 홈 복귀에서는 그리퍼를 건드리지 않는다
+  CHECK(steps.back().pose == home);
+  // 춤 자세가 모두 omx_planar 의 관절 범위 안 (마지막 홈 자세는 접힌 자세라 joint2 가 이 범위 밖일 수 있어 뺀다)
+  for (size_t k = 0; k + 1 < steps.size(); ++k) {
+    const auto & st = steps[k];
+    CHECK(kJoint2.lo <= st.pose[1] && st.pose[1] <= kJoint2.hi);
+    CHECK(kJoint3.lo <= st.pose[2] && st.pose[2] <= kJoint3.hi);
+    CHECK(kJoint4.lo <= st.pose[3] && st.pose[3] <= kJoint4.hi);
+    if (st.grip) {CHECK(*st.grip == kGripOpen || *st.grip == kGripClose);}
+  }
+  const Pose4 ready{0.0, -1.0, 1.0, 0.0};
+  const DancePlan plan = plan_dance(steps, ready);
+  CHECK(plan.points.size() == 20);
+  CHECK(plan.grips.size() == 19);
+  // 첫 구간: bringup 자세 → READY [0, -0.8, 0.8, 0.3], 가장 큰 변위 0.3 → 0.25 s 지만 최소 0.7 s
+  CHECK_NEAR(plan.points[0].t, 0.7, 1e-12);
+  CHECK_NEAR(plan.grips[0].t, 0.0, 0);
+  // 둘째 구간: READY → SWAY_L, joint1 0.6 → 0.5 s → 최소 0.7 s. 그리퍼(닫기)는 이 구간 시작 시각
+  CHECK_NEAR(plan.grips[1].t, 0.7, 1e-12);
+  CHECK(plan.grips[1].position == kGripClose);
+  // SWAY_L → SWAY_R: joint1 1.2 → 1.0 s
+  CHECK_NEAR(plan.points[2].t - plan.points[1].t, 1.0, 1e-12);
+  // 시각은 늘어나기만 하고, 마지막 점 시각이 총 시간
+  for (size_t k = 1; k < plan.points.size(); ++k) {CHECK(plan.points[k].t > plan.points[k - 1].t);}
+  CHECK(plan.total == plan.points.back().t);
+  CHECK(plan.total > 20.0 && plan.total < 23.0);   // README: 약 22초
+  // 느리게 하면 길어진다
+  DanceParams slow;
+  slow.max_speed = 0.6;
+  CHECK(plan_dance(steps, ready, slow).total > plan.total);
+}
+
 }  // namespace
 
 int main()
@@ -304,6 +343,7 @@ int main()
   test_teleop_stops_before_elbow_singularity();
   test_parse_pose_json();
   test_plan_home();
+  test_dance_plan();
   if (g_fail) {
     std::printf("%d 개 실패\n", g_fail);
     return 1;

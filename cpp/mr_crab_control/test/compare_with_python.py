@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""C++ 제어(replay_follow)가 원본 hand_follow.py / hand_teleop.py 의 control() 과 같은 결과를 내는지 비교한다.
-로봇·ROS·카메라 불필요.
+"""C++ 제어(replay_follow)가 원본 hand_follow.py / hand_teleop.py 의 control() 과 같은 결과를 내는지,
+C++ dance 가 dance.py 와 같은 궤적·그리퍼 일정을 보내는지 비교한다. 로봇·ROS·카메라 불필요.
 
 1. 관측 시퀀스를 만든다 (손이 움직이고, 놓치는 구간·정지·자세 이동이 섞임).
 2. 원본 hand_follow.py / hand_teleop.py 를 그대로 불러(ROS·OpenCV·MediaPipe 는 가짜 모듈, numpy 는 2x2 대역)
@@ -8,6 +8,7 @@
 3. 같은 시퀀스를 replay_follow 로 돌린다.
    - 특이점 처리 끔: 매 프레임 전송 여부·관절 목표·속도·상태 문구가 같아야 한다.
    - 특이점 처리 켬: 팔꿈치 지표가 경계(0.10) 아래로 내려가지 않아야 한다. 원본이 얼마나 내려가는지도 보여 준다.
+4. dance.py 를 가짜 rclpy 로 끝까지 돌려 보내는 궤적(자세·시각)과 그리퍼 일정을 잡고, replay_follow dance 출력과 비교한다.
 
 사용 (저장소 루트에서):
     ./build_cpp.sh
@@ -274,6 +275,105 @@ def compare(name, py, off, on):
     return same and safe
 
 
+# ── dance ──
+class _Obj:
+    def __init__(self, **k):
+        self.__dict__.update(k)
+
+
+def run_dance_py(dance_path, start):
+    """dance.py 를 가짜 rclpy·메시지로 처음부터 끝까지 실행하고, 보낸 궤적과 그리퍼 일정을 돌려준다."""
+    sent = []
+
+    class Fut:
+        def __init__(self, value):
+            self.value = value
+
+        def result(self):
+            return self.value
+
+        def done(self):
+            return True
+
+    class Node:
+        def __init__(self, name):
+            self.cbs = []
+
+        def create_subscription(self, typ, topic, cb, qos):
+            self.cbs.append(cb)
+
+    class Client:
+        def __init__(self, node, typ, name):
+            self.name = name
+
+        def wait_for_server(self, timeout_sec=None):
+            return True
+
+        def send_goal_async(self, goal):
+            sent.append((self.name, goal))
+            done = Fut(_Obj(result=_Obj(error_code=0)))
+            return Fut(_Obj(accepted=True, get_result_async=lambda: done))
+
+    def spin_once(node, timeout_sec=None):
+        for cb in node.cbs:
+            cb(_Obj(name=["joint1", "joint2", "joint3", "joint4", "gripper"], position=list(start) + [0.0]))
+
+    mods = {n: types.ModuleType(n) for n in ["rclpy", "rclpy.action", "rclpy.node", "builtin_interfaces",
+                                             "builtin_interfaces.msg", "control_msgs", "control_msgs.action",
+                                             "sensor_msgs", "sensor_msgs.msg", "trajectory_msgs", "trajectory_msgs.msg"]}
+    mods["rclpy"].init = lambda *a, **k: None
+    mods["rclpy"].spin_once = spin_once
+    mods["rclpy"].spin_until_future_complete = lambda *a, **k: None
+    mods["rclpy.action"].ActionClient = Client
+    mods["rclpy.node"].Node = Node
+    mods["builtin_interfaces.msg"].Duration = lambda sec=0, nanosec=0: _Obj(sec=sec, nanosec=nanosec)
+    mods["control_msgs.action"].FollowJointTrajectory = _Obj(
+        Goal=lambda: _Obj(trajectory=_Obj(joint_names=[], points=[])))
+    mods["control_msgs.action"].GripperCommand = _Obj(Goal=lambda: _Obj(command=_Obj(position=0.0, max_effort=0.0)))
+    mods["sensor_msgs.msg"].JointState = object
+    mods["trajectory_msgs.msg"].JointTrajectoryPoint = lambda: _Obj(positions=[], time_from_start=None)
+    saved = {n: sys.modules.get(n) for n in mods}
+    sys.modules.update(mods)
+    ns = {"__name__": "__main__", "__file__": str(dance_path)}
+    quiet, builtins.print = builtins.print, lambda *x, **k: None
+    try:
+        exec(compile(Path(dance_path).read_text(encoding="utf-8"), str(dance_path), "exec"), ns)
+    finally:
+        builtins.print = quiet
+        for n, m in saved.items():
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
+    (name, goal), = [g for g in sent if g[0] == "/arm_controller/follow_joint_trajectory"]
+    points = [(pt.time_from_start.sec, pt.time_from_start.nanosec, [float(v) for v in pt.positions])
+              for pt in goal.trajectory.points]
+    return goal.trajectory.joint_names, points, [(t, g) for t, g in ns["grip_events"]], ns["t"]
+
+
+def compare_dance(replay, dance_path, home_path):
+    starts = {"ready.json": READY, "home.json": None, "옆으로 돌아간 자세": [1.2, -0.3, 0.4, -0.5]}
+    ok = True
+    for label, start in starts.items():
+        if start is None:
+            start = [float(json.loads(Path(home_path).read_text())[f"joint{i}"]) for i in range(1, 5)]
+        names, py_pts, py_grips, py_total = run_dance_py(dance_path, start)
+        out = subprocess.run([str(replay), "dance", str(home_path), *map(repr, start)], capture_output=True, text=True,
+                             check=True).stdout.splitlines()
+        rows = [line.split(",") for line in out]
+        c_pts = [(float(r[1]), [float(v) for v in r[2:6]]) for r in rows if r[0] == "point"]
+        c_grips = [(float(r[1]), float(r[2])) for r in rows if r[0] == "grip"]
+        c_total = float([r for r in rows if r[0] == "total"][0][1])
+        # 궤적 시각은 C++ 노드와 같은 방식(sec, nanosec)으로 바꿔 비교한다
+        c_pts_msg = [(int(t), int((t - int(t)) * 1e9), pos) for t, pos in c_pts]
+        same = (names == ["joint1", "joint2", "joint3", "joint4"] and c_pts_msg == py_pts and c_grips == py_grips
+                and c_total == py_total)
+        print(f"[dance, 시작: {label}] {len(py_pts)}개 동작, 그리퍼 {len(py_grips)}회, 총 {py_total:.2f}초 "
+              f"-> {'같음' if same else '다름'}")
+        ok &= same
+    return ok
+
+
 def main():
     default_replay = REPO / "install" / "mr_crab_control" / "lib" / "mr_crab_control" / "replay_follow"
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -281,6 +381,8 @@ def main():
     ap.add_argument("--hand-follow", type=Path, default=REPO / "hand_follow.py")
     ap.add_argument("--hand-teleop", type=Path, default=REPO / "hand_teleop.py")
     ap.add_argument("--teleop-pose", type=Path, default=REPO / "teleop_pose.json")
+    ap.add_argument("--dance", type=Path, default=REPO / "dance.py")
+    ap.add_argument("--home", type=Path, default=REPO / "home.json")
     a = ap.parse_args()
     if not a.replay.exists():
         sys.exit(f"replay_follow 가 없습니다: {a.replay} (먼저 ./build_cpp.sh)")
@@ -304,6 +406,8 @@ def main():
             run_cpp(a.replay, "teleop", seq, off, False, z_range)
             run_cpp(a.replay, "teleop", seq, on, True, z_range)
             ok &= compare(f"z_range {z_range}", read(py), read(off), read(on))
+    print("== dance")
+    ok &= compare_dance(a.replay, a.dance, a.home)
     print("통과" if ok else "실패")
     sys.exit(0 if ok else 1)
 
