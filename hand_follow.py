@@ -43,7 +43,7 @@ from std_msgs.msg import Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 ARM = ["joint1", "joint2", "joint3", "joint4"]
-# --cpp: /hand_follow/observation = [t, dt, x, y, size, flags] (cpp/mr_crab_control/include/mr_crab_control/follow_core.hpp 의 ObsFlag)
+# --cpp: /<CPP_NS>/observation = [t, dt, x, y, size, flags, *obs_extra()] (flags 는 cpp/mr_crab_control/include/mr_crab_control/follow_core.hpp 의 ObsFlag)
 OBS_ABSENT, OBS_HOLD, OBS_PAUSED, OBS_RESYNC, OBS_STOP, OBS_DRY_RUN = 1, 2, 4, 8, 16, 32
 GRIP_OPEN, GRIP_CLOSE = 0.019, -0.006      # dance.py와 같은 값 (m)
 HFOV, VFOV = 1.05, 0.80                    # C270 대략적인 화각(rad). 화면 오차 → 각도 오차 환산용
@@ -156,6 +156,8 @@ def make_landmarker(model, running_mode):
 
 
 class HandFollow(Node):
+    CPP_NS = "hand_follow"   # --cpp: /<CPP_NS>/observation, /<CPP_NS>/controller_state
+
     def __init__(self, a):
         super().__init__("hand_follow")
         self.a = a
@@ -206,13 +208,13 @@ class HandFollow(Node):
         self.grip = ActionClient(self, GripperCommand, "/gripper_controller/gripper_cmd")
         self.lm = make_landmarker(a.model, vision.RunningMode.VIDEO)
         # --cpp: 제어는 C++ 노드가 한다. 여기서는 관측과 이벤트(정지 시작·자세 이동 끝)만 보낸다
-        self.cpp = getattr(a, "cpp", False)   # hand_teleop 은 이 옵션이 없다
+        self.cpp = getattr(a, "cpp", False)   # 옵션이 없는 호출자(시험 등)도 있어 getattr
         self.cpp_event = 0                    # 다음 관측에 실어 보낼 OBS_STOP / OBS_RESYNC
         self.cpp_note = "waiting C++ node"
         self._cpp_seen = 0.0
         if self.cpp:
-            self.obs_pub = self.create_publisher(Float64MultiArray, "/hand_follow/observation", 10)
-            self.create_subscription(String, "/hand_follow/controller_state", self.on_cpp_state, 10)
+            self.obs_pub = self.create_publisher(Float64MultiArray, f"/{self.CPP_NS}/observation", 10)
+            self.create_subscription(String, f"/{self.CPP_NS}/controller_state", self.on_cpp_state, 10)
 
     def on_cpp_state(self, m):
         self.cpp_note = m.data
@@ -408,9 +410,13 @@ class HandFollow(Node):
                            *[self.cur[j] for j in ARM])) + f",{int(published)}\n")
         return center, size, True
 
+    def obs_extra(self):
+        """--cpp: 관측 뒤에 붙여 보낼 값 (hand_teleop 은 기준 자세)"""
+        return []
+
     def cpp_label(self, now):
         if now - self._cpp_seen > 1.0:
-            return "[C++] no reply - hand_follow_controller running?"
+            return f"[C++] no reply - {self.CPP_NS}_controller running?"
         return f"[C++] {self.cpp_note}"
 
     def send_observation(self, raw_center, raw_size, now, dt, absent, hold):
@@ -421,7 +427,8 @@ class HandFollow(Node):
                  (OBS_DRY_RUN if self.a.dry_run else 0) | self.cpp_event)
         self.cpp_event = 0
         m = Float64MultiArray()
-        m.data = [float(now), float(dt), float(raw_center[0]), float(raw_center[1]), float(raw_size), float(flags)]
+        m.data = [float(now), float(dt), float(raw_center[0]), float(raw_center[1]), float(raw_size), float(flags),
+                  *map(float, self.obs_extra())]
         self.obs_pub.publish(m)
         if self.target is None or absent:   # 손을 놓쳤다는 안내·정지 제스처 처리가 쓰는 표시. 실제 목표는 C++ 노드에 있다
             self.target = {j: self.cur[j] for j in ARM}

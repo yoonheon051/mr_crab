@@ -8,6 +8,8 @@ hand_follow.py(카메라가 팔에 달려 손을 화면 중앙에 맞추는 방�
 - 손이 화면 좌우로 움직이면 joint1(좌우 회전), 위아래로 움직이면 끝점 높이가 바뀐다. 높이는 평면 역기구학으로 joint2·3을 풀고
   joint4가 기울기(그리퍼 방향)를 그대로 유지한다. 손 위치는 필터링하고, 팔 속도/관절 한계/최소 높이를 제한한다.
 - 제스처는 hand_follow와 같다: 주먹=그리퍼 닫기, 폄=열기, 중지·약지 접고 새끼 폄=그 자리 정지(풀면 다시 따라감), 검지만 폄=기준 자세로 이동.
+- --cpp: 팔 제어(필터·매핑·역기구학·전송)를 C++ 노드 hand_teleop_controller(cpp/mr_crab_control)에 맡긴다. C++ 노드는 팔이
+  완전히 펴지는 팔꿈치 특이점 앞의 높이까지만 쓴다. ./hand_teleop_cpp.sh 로 실행.
 사용: ./hand_teleop.sh [--dry-run] [--topic /camera/camera/color/image_raw] [--pan-sign 1] [--z-sign -1] ...
 """
 import argparse
@@ -38,6 +40,8 @@ def solve_ik(p_target, q2, q3, iters=40):
 
 
 class HandTeleop(HandFollow):
+    CPP_NS = "hand_teleop"
+
     def __init__(self, a):
         super().__init__(a)
         if self.home is None:
@@ -95,7 +99,12 @@ class HandTeleop(HandFollow):
         limited = "" if abs(used - dz) < 1e-6 else " (한계)"
         self.depth_note = f"yaw {math.degrees(j1 - self.q0['joint1']):+.0f}° z {used * 100:+.1f}cm{limited}"
 
+    def obs_extra(self):
+        return [self.q0[j] for j in ARM]   # C++ 노드가 쓰는 기준 자세 (검지 제스처의 목표와 같은 --pose-file)
+
     def control(self, raw_center, raw_size, now, dt, absent, hold=False):
+        if self.cpp:
+            return self.send_observation(raw_center, raw_size, now, dt, absent, hold)
         if absent:
             for f in (self.fx, self.fy, self.fs):
                 f.reset()
@@ -145,9 +154,21 @@ def main():
     ap.add_argument("--home-speed", type=float, default=hf.HOME_SPEED)
     ap.add_argument("--confirm", type=int, default=4, help="주먹/펴기/정지 인정 연속 프레임 수")
     ap.add_argument("--log", default=None)
+    ap.add_argument("--cpp", action="store_true",
+                    help="팔 제어를 C++ 노드 hand_teleop_controller 에 맡긴다 (팔꿈치 특이점 한계 포함). 보통 ./hand_teleop_cpp.sh 로 실행. "
+                         "이때 제어 옵션(--yaw-range, --z-range, --pan-sign, --max-speed, --log …)은 여기서 쓰지 않고 노드 매개변수로 준다")
     a = ap.parse_args()
     a.no_depth, a.ref_size = True, None   # HandFollow가 요구하는 값 (여기서는 크기 추적을 쓰지 않음)
-    run(a, HandTeleop, f"카메라 고정 텔레오퍼레이션 yaw*{a.pan_sign:+.0f} z*{a.z_sign:+.0f} (손이 {a.neutral_x:.1f},{a.neutral_y:.1f}이면 기준 자세)")
+    if a.cpp:
+        control_opts = ("neutral_x", "neutral_y", "deadzone", "yaw_range", "pan_range", "pan_sign", "z_range", "z_sign",
+                        "min_height", "max_speed", "smooth", "smooth_beta", "pub_rate", "pub_eps", "horizon", "log")
+        changed = [o for o in control_opts if getattr(a, o) != ap.get_default(o)]
+        if changed:
+            print(f"[hand] --cpp 에서는 {', '.join('--' + o.replace('_', '-') for o in changed)} 를 쓰지 않습니다. "
+                  f"C++ 노드 매개변수로 주세요 (예: OMX_CTRL_ARGS='-p z_range:=0.1' ./hand_teleop_cpp.sh).", file=sys.stderr, flush=True)
+        a.log = None
+    run(a, HandTeleop, ("C++ 제어 (hand_teleop_controller)" if a.cpp else
+                        f"카메라 고정 텔레오퍼레이션 yaw*{a.pan_sign:+.0f} z*{a.z_sign:+.0f} (손이 {a.neutral_x:.1f},{a.neutral_y:.1f}이면 기준 자세)"))
 
 
 if __name__ == "__main__":

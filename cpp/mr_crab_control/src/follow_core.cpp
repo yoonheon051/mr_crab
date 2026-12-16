@@ -76,6 +76,7 @@ FollowController::FollowController(const Params & p)
   fy_(p.smooth, p.smooth_beta),
   // 손 크기(로그) 필터: 손목/손 기울임에 크기가 쉽게 ±20% 변하므로 훨씬 강하게
   fs_(p.smooth * 0.35, p.smooth_beta * 0.4),
+  gate_(p.pub_rate, p.pub_eps),
   ref_(p.ref_size)
 {
 }
@@ -94,13 +95,12 @@ Output FollowController::step(const Observation & obs, const Joints * cur)
   // 1. Python 쪽 이벤트 (정지 제스처 시작 / 자세 이동 끝)
   if ((obs.flags & kStop) && cur && has_target_) {
     target_ = *cur;        // 목표가 앞서 있던 만큼 되돌아가지 않게 지금 위치에서 멈춘다
-    has_sent_ = false;     // 그 목표를 바로 보낸다
+    gate_.invalidate();    // 그 목표를 바로 보낸다
   }
   if ((obs.flags & kResync) && cur) {
     target_ = *cur;        // 도착한 자세에서 다시 시작
     has_target_ = true;
-    sent_ = target_;
-    has_sent_ = true;
+    gate_.mark_sent(target_);
     depth_pos_ = 0.0;
   }
 
@@ -149,7 +149,7 @@ Output FollowController::step(const Observation & obs, const Joints * cur)
   }
 
   // 6. 전송
-  out.publish = maybe_publish(now);
+  out.publish = gate_.should_publish(now, target_);
   out.target = target_;
   out.elbow_s = elbow_index(target_[2]);
   return out;
@@ -260,18 +260,16 @@ void FollowController::depth_step(double size, double dt, const Joints & cur, Ou
   note_ = buf;
 }
 
-bool FollowController::maybe_publish(double now)
+bool PublishGate::should_publish(double now, const std::array<double, 4> & target)
 {
-  // 목표가 실제로 바뀌었을 때만 보낸다. 같은 목표를 계속 다시 보내면 컨트롤러가 매번 측정값(잡음 포함)에서
-  // 궤적을 다시 계산해 제자리에서 떨 수 있다. 안 보내면 컨트롤러는 마지막 목표 자세를 유지한다.
-  if (now - last_pub_ < 1.0 / p_.pub_rate) {return false;}
+  if (now - last_pub_ < 1.0 / rate_) {return false;}
   if (has_sent_) {
     double m = 0;
-    for (int j = 0; j < 4; ++j) {m = std::max(m, std::fabs(target_[j] - sent_[j]));}
-    if (m < p_.pub_eps) {return false;}
+    for (int j = 0; j < 4; ++j) {m = std::max(m, std::fabs(target[j] - sent_[j]));}
+    if (m < eps_) {return false;}
   }
   last_pub_ = now;
-  sent_ = target_;
+  sent_ = target;
   has_sent_ = true;
   ++n_pub_;
   return true;
