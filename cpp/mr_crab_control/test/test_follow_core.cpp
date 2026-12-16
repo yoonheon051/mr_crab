@@ -40,7 +40,7 @@ void test_depth_dq_matches_python()
   CHECK_NEAR(b.z - a.z, -dist * std::sin(phi), 1e-8);
 }
 
-// singularity_analysis 의 정의(위치 Jacobian 두 열 c2, c3 사이 각의 sin)와 같은지
+// singularity_analysis 의 정의(위치 Jacobian 두 열 c2, c3 사이 각의 sin)와 같은지 (https://github.com/yoonheon051/singularity_analysis)
 void test_elbow_index_definition()
 {
   CHECK_NEAR(elbow_index(-0.9), 0.246233649, 1e-8);

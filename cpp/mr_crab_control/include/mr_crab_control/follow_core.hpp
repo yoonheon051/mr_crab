@@ -9,7 +9,8 @@
 //   5. hold 가 아니면: 좌우(joint1)·상하(joint4) 비례제어, 앞뒤 이동(joint2·3·4)
 //   6. 목표가 바뀌었을 때만 전송
 //
-// 팔꿈치 특이점 감속 (singularity_analysis 의 velocity damper 와 같은 식):
+// 팔꿈치 특이점 감속 (singularity_analysis 의 velocity damper 와 같은 식. 출처: https://github.com/yoonheon051/singularity_analysis
+//   의 singularity_avoidance_controller. 6축 M0609 용을 4축 OMX 앞뒤 이동 1자유도에 맞게 옮김):
 //   ṡ = ∂s/∂q3 · dq3/dt ≥ b(s)
 //   b(s) = −k (s − stop)(influence − stop) / (influence − s)   stop < s < influence
 //   b(s) = escape_gain (stop − s)                               s ≤ stop
