@@ -7,6 +7,7 @@
 
 #include "mr_crab_control/follow_core.hpp"
 #include "mr_crab_control/omx_planar.hpp"
+#include "mr_crab_control/teleop_core.hpp"
 
 namespace
 {
@@ -159,6 +160,84 @@ void test_far_hand_stops_before_elbow_singularity()
   CHECK(back.final_q3 > on.final_q3 + 0.05);
 }
 
+// ── hand_teleop ──
+const Joints kTeleopPose{0.0, -0.6, 0.7, -0.1};   // teleop_pose.json
+
+void test_solve_ik()
+{
+  const Vec2 target = fk(-0.6, 0.7, 0).p4;
+  const IkResult r = solve_ik({target.x, target.z + 0.04}, -0.6, 0.7);
+  CHECK(r.ok);
+  const Vec2 p = fk(r.q2, r.q3, 0).p4;
+  CHECK_NEAR(p.x, target.x, 1e-4);
+  CHECK_NEAR(p.z, target.z + 0.04, 1e-4);
+  CHECK(!solve_ik({0.6, 0.3}, -0.6, 0.7).ok);   // 팔이 닿지 않는 곳
+}
+
+/// 손을 (x, y) 에 seconds 동안 두고 닫힌 루프로 돌린다 (팔은 1차 지연 80 ms)
+Joints run_teleop(TeleopController & c, double x, double y, double seconds, Joints cur, double * min_s = nullptr,
+  std::string * note = nullptr)
+{
+  Joints cmd = cur;
+  const double dt = 1.0 / 30;
+  for (int k = 0; k * dt < seconds; ++k) {
+    Observation o = obs_at(100.0 + k * dt, 0.2, k == 0 ? std::uint32_t{kAbsent} : 0u);
+    o.dt = k == 0 ? 0.0 : dt;
+    o.x = x;
+    o.y = y;
+    o.has_pose = true;
+    o.pose = kTeleopPose;
+    for (int j = 0; j < 4; ++j) {cur[j] += (cmd[j] - cur[j]) * std::min(1.0, dt / 0.08);}
+    const Output out = c.step(o, &cur);
+    if (out.publish) {cmd = out.target;}
+    if (min_s) {*min_s = std::min(*min_s, out.elbow_s);}
+  }
+  if (note) {*note = c.note();}
+  return cur;
+}
+
+void test_teleop_maps_hand_to_pose()
+{
+  TeleopController c{TeleopParams{}};
+  // 기준 자세(관측의 pose)가 없으면 움직이지 않는다
+  const Joints ready{0.0, -1.0, 1.0, 0.0};
+  CHECK(!c.step(obs_at(1.0, 0.2, kAbsent), &ready).ok);
+  // 손이 가운데면 기준 자세로 간다
+  TeleopController c2{TeleopParams{}};
+  const Joints q = run_teleop(c2, 0.5, 0.5, 6.0, ready);
+  for (int j = 0; j < 4; ++j) {CHECK_NEAR(q[j], kTeleopPose[j], 2e-3);}
+  // 손이 화면 오른쪽 끝·위쪽 끝이면 joint1 = -yaw_range, joint4 위치가 z_range 만큼 위, 피치 유지
+  TeleopController c3{TeleopParams{}};
+  const Joints r = run_teleop(c3, 1.0, 0.0, 8.0, ready);
+  CHECK_NEAR(r[0], -0.8, 2e-3);
+  const Vec2 p0 = fk(kTeleopPose[1], kTeleopPose[2], kTeleopPose[3]).p4, p = fk(r[1], r[2], r[3]).p4;
+  CHECK_NEAR(p.z - p0.z, 0.08, 1e-3);
+  CHECK_NEAR(p.x, p0.x, 1e-3);
+  CHECK_NEAR(r[1] + r[2] + r[3], kTeleopPose[1] + kTeleopPose[2] + kTeleopPose[3], 2e-3);
+}
+
+void test_teleop_stops_before_elbow_singularity()
+{
+  // 높이 범위를 크게 하면 손을 위로 올렸을 때 원본은 팔이 완전히 펴진다
+  TeleopParams p;
+  p.z_range = 0.25;
+  p.avoid_elbow = false;
+  TeleopController off(p);
+  double min_off = 1.0;
+  run_teleop(off, 0.5, 0.0, 10.0, {0.0, -1.0, 1.0, 0.0}, &min_off);
+  p.avoid_elbow = true;
+  TeleopController on(p);
+  double min_on = 1.0;
+  std::string note;
+  run_teleop(on, 0.5, 0.0, 10.0, {0.0, -1.0, 1.0, 0.0}, &min_on, &note);
+  std::printf("  teleop z_range 0.25, 손 위쪽 끝: 특이점 한계 없음 최소 지표 %.4f / 있음 %.4f (\"%s\")\n", min_off, min_on,
+    note.c_str());
+  CHECK(min_off < 0.10);
+  CHECK(min_on >= 0.10 - 1e-9);
+  CHECK(min_on < 0.12);
+  CHECK(note.find("특이점") != std::string::npos);
+}
+
 }  // namespace
 
 int main()
@@ -169,6 +248,9 @@ int main()
   test_one_euro();
   test_needs_joint_states_and_events();
   test_far_hand_stops_before_elbow_singularity();
+  test_solve_ik();
+  test_teleop_maps_hand_to_pose();
+  test_teleop_stops_before_elbow_singularity();
   if (g_fail) {
     std::printf("%d 개 실패\n", g_fail);
     return 1;

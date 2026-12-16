@@ -15,7 +15,7 @@ find_package(std_msgs REQUIRED)
 find_package(trajectory_msgs REQUIRED)
 
 # 계산 (ROS 와 무관): 시험·재생 도구가 그대로 쓴다
-add_library(follow_core STATIC src/omx_planar.cpp src/follow_core.cpp)
+add_library(follow_core STATIC src/omx_planar.cpp src/follow_core.cpp src/teleop_core.cpp)
 target_include_directories(follow_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -29,11 +29,19 @@ target_link_libraries(hand_follow_controller PRIVATE
   ${std_msgs_TARGETS}
   ${trajectory_msgs_TARGETS})
 
+add_executable(hand_teleop_controller src/hand_teleop_controller.cpp)
+target_link_libraries(hand_teleop_controller PRIVATE
+  follow_core
+  rclcpp::rclcpp
+  ${sensor_msgs_TARGETS}
+  ${std_msgs_TARGETS}
+  ${trajectory_msgs_TARGETS})
+
 # 관측 CSV 를 다시 돌려 보는 도구 (test/compare_with_python.py 가 씀)
 add_executable(replay_follow test/replay_main.cpp)
 target_link_libraries(replay_follow PRIVATE follow_core)
 
-install(TARGETS hand_follow_controller replay_follow DESTINATION lib/${PROJECT_NAME})
+install(TARGETS hand_follow_controller hand_teleop_controller replay_follow DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 
 if(BUILD_TESTING)

@@ -14,6 +14,7 @@ OpenManipulator-X를 ROS 2 Jazzy에서 켜고, 끄고, 움직이는 스크립트
 | `hand_follow_cpp.sh` / `cpp/mr_crab_control/` | 손 따라가기의 제어 부분을 C++ 노드(`hand_follow_controller`)로 돌림. 팔꿈치 특이점 앞에서 앞뒤 이동을 멈춤. [아래](#손-따라가기-c-제어--팔꿈치-특이점-감속) 참고 |
 | `build_cpp.sh` | C++ 패키지 빌드 (`--test`면 시험까지). `env.sh`가 빌드 결과(`install/`)를 자동으로 source |
 | `hand_teleop.sh` / `hand_teleop.py` | 손 따라 움직이기(참참참): **고정된 카메라**로 손의 좌우/상하 위치를 보고 로봇팔이 같이 좌우/상하로 움직임 |
+| `hand_teleop_cpp.sh` | 손 따라 움직이기의 제어 부분을 C++ 노드(`hand_teleop_controller`)로 돌림. 팔꿈치 특이점 앞의 높이까지만 씀. [아래](#손-따라-움직이기-c-제어) 참고 |
 | `teleop_pose.json` | 텔레오퍼레이션 기준 자세(손이 화면 가운데일 때). 위아래 ±13cm 범위가 대칭이 되도록 고른 자세 |
 | `stop.sh` | 다른 터미널에서 bringup을 안전하게 종료 |
 | `go_home.py` | 팔 4축을 `home.json` 자세로 이동 (그리퍼는 그대로) |
@@ -204,7 +205,7 @@ cd ~/mr_crab_ws
   OMX_CTRL_ARGS="-p log:=/tmp/hand.csv" ./hand_follow_cpp.sh       # 기록 (원본 --log 열 + elbow_s)
   ```
 - 특이점 감속 매개변수: `avoid_elbow`(true), `elbow_stop`(0.10), `influence_factor`(3.0), `damper_gain`(2.0 1/s, 클수록 경계 가까이까지 빨리 다가감), `escape_gain`(0, 경계 안쪽에서 스스로 벗어나지 않음).
-- 기존 `./hand_follow.sh`(Python만)는 그대로 있습니다. `hand_teleop`은 바꾸지 않았습니다. 기본 범위(위아래 ±8 cm)에서는 팔꿈치 지표가 0.63 아래로 내려가지 않고, `--z-range 0.13`까지 올려도 0.24입니다.
+- 기존 `./hand_follow.sh`(Python만)는 그대로 있습니다. hand_teleop도 같은 방식으로 옮겼습니다([손 따라 움직이기: C++ 제어](#손-따라-움직이기-c-제어)).
 
 **시험**
 - `colcon test`: 기구학이 Python과 같은지, 지표가 singularity_analysis의 정의와 같은지, 이벤트(정지·자세 이동) 처리, 그리고 손이 계속 멀리 있을 때의 닫힌 루프(감속 없으면 지표 0까지, 있으면 0.10에서 멈추고 손이 가까워지면 다시 물러남)를 확인합니다.
@@ -226,3 +227,20 @@ ros2 launch realsense2_camera rs_launch.py enable_depth:=false rgb_camera.color_
 - 가운데 위치는 `--neutral-x/--neutral-y`, 가운데 허용 범위는 `--deadzone`, 반응성은 `--smooth`(클수록 빠름)로 조절합니다.
 - 제스처는 hand_follow와 같습니다: 주먹=그리퍼 닫기, 폄=열기, 중지·약지 접고 새끼 폄=그 자리 정지(풀면 부드럽게 다시 따라감), 검지만 폄=기준 자세로 이동.
 - 처음 손을 보면 팔은 현재 자세에서 매핑된 자세로 부드럽게 이동합니다. 손을 가운데 두고 시작하면 움직임이 가장 작습니다. 팔이 움직이는 범위를 비우고, 처음에는 `--dry-run`으로 확인하세요.
+
+### 손 따라 움직이기: C++ 제어
+
+hand_follow와 같은 방식으로, `hand_teleop.py`의 제어 부분(필터, 화면 위치 → 자세 매핑, 높이 역기구학과 이분 탐색, 같은 비율 속도 제한, 전송)을 C++ 노드 `hand_teleop_controller`로 옮겼습니다. 인식, 제스처, 그리퍼, 기준 자세 이동은 `hand_teleop.py --cpp`가 맡습니다. 기준 자세(`--pose-file`, 기본 `teleop_pose.json`)는 Python이 관측에 실어 보내므로, 검지 제스처의 목표와 C++ 쪽 가운데 자세가 항상 같습니다. 토픽은 `/hand_teleop/observation`, `/hand_teleop/controller_state`입니다.
+
+```bash
+./build_cpp.sh                    # 처음 한 번
+ros2 launch realsense2_camera rs_launch.py enable_depth:=false rgb_camera.color_profile:=640x480x30
+./hand_teleop_cpp.sh --dry-run    # 1) 인식·계산만
+./hand_teleop_cpp.sh              # 2) 실제 제어. C270이면 --topic /camera1/image_raw
+OMX_CTRL_ARGS="-p z_range:=0.1 -p pan_sign:=1.0" ./hand_teleop_cpp.sh   # 제어 옵션은 노드 매개변수로 (이름은 같고 - 가 _)
+```
+
+- **팔꿈치 특이점**: 손 위치를 자세에 바로 대응시키는 방식이라 감속 대신, 팔꿈치 지표가 `elbow_stop`(0.10)보다 작은 역기구학 해를 관절 한계처럼 거릅니다. 그러면 기존 이분 탐색이 경계 앞의 가장 높은 자세를 고르고, 화면에 `(한계: 특이점)`이 뜹니다. 끄려면 `-p avoid_elbow:=false`.
+- 기본 범위(`z_range` 0.08)에서는 팔꿈치 지표가 0.65 아래로 내려가지 않아(13 cm에서도 0.31) **원본과 동작이 같습니다**. 범위를 크게 하면 원본도 팔이 완전히 펴집니다. 비교 스크립트의 `z_range 0.25`에서 원본은 지표 0.0000까지, C++은 0.1002에서 멈췄습니다.
+- 특이점 한계를 끄면 원본 `control()`과 매 프레임 같은 명령을 냅니다(`z_range` 0.08, 0.13, 0.25 모두 차이 0, `compare_with_python.py`).
+- **아직 실제 로봇으로는 확인하지 않았습니다.** 처음에는 `--dry-run`으로 화면의 `[C++] yaw … z …`를 보고, 팔 주변을 비운 뒤 손을 천천히 움직이세요.

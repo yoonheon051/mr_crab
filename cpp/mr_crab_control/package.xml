@@ -3,7 +3,7 @@
 <package format="3">
   <name>mr_crab_control</name>
   <version>0.1.0</version>
-  <description>OpenManipulator-X 손 따라가기 제어 노드 (C++). 팔꿈치 특이점 감속 포함. 인식은 hand_follow.py --cpp.</description>
+  <description>OpenManipulator-X 손 따라가기 / 손 따라 움직이기 제어 노드 (C++). 팔꿈치 특이점 처리 포함. 인식은 hand_follow.py / hand_teleop.py --cpp.</description>
   <maintainer email="user@todo.todo">yoonheon051</maintainer>
   <license>TODO: License declaration</license>
 

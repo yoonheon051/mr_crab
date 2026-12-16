@@ -20,15 +20,14 @@
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include "mr_crab_control/follow_core.hpp"
+#include "mr_crab_control/ros_common.hpp"
 
 namespace
 {
-const char * const kArm[4] = {"joint1", "joint2", "joint3", "joint4"};
-
 int joint_index(const std::string & name)
 {
   for (int i = 0; i < 4; ++i) {
-    if (name == kArm[i]) {return i;}
+    if (name == mr_crab::kArmJoints[i]) {return i;}
   }
   throw std::invalid_argument("관절 이름은 joint1~joint4 중 하나여야 합니다: " + name);
 }
@@ -43,7 +42,7 @@ public:
     obs_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
       "/hand_follow/observation", 10, [this](std_msgs::msg::Float64MultiArray::ConstSharedPtr m) {on_obs(*m);});
     js_sub_ = create_subscription<sensor_msgs::msg::JointState>(
-      "/joint_states", 10, [this](sensor_msgs::msg::JointState::ConstSharedPtr m) {on_joints(*m);});
+      "/joint_states", 10, [this](sensor_msgs::msg::JointState::ConstSharedPtr m) {joints_.update(*m);});
     traj_pub_ = create_publisher<trajectory_msgs::msg::JointTrajectory>("/arm_controller/joint_trajectory", 10);
     state_pub_ = create_publisher<std_msgs::msg::String>("/hand_follow/controller_state", 10);
 
@@ -95,33 +94,14 @@ private:
     return p;
   }
 
-  void on_joints(const sensor_msgs::msg::JointState & m)
-  {
-    for (size_t i = 0; i < m.name.size() && i < m.position.size(); ++i) {
-      for (int j = 0; j < 4; ++j) {
-        if (m.name[i] == kArm[j]) {
-          cur_[j] = m.position[i];
-          have_ |= 1u << j;
-        }
-      }
-    }
-  }
-
   void on_obs(const std_msgs::msg::Float64MultiArray & m)
   {
-    if (m.data.size() < 6) {
+    mr_crab::Observation o;
+    if (!mr_crab::parse_observation(m, o)) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "observation 길이가 6보다 짧습니다 (%zu)", m.data.size());
       return;
     }
-    mr_crab::Observation o;
-    o.t = m.data[0];
-    o.dt = m.data[1];
-    o.x = m.data[2];
-    o.y = m.data[3];
-    o.size = m.data[4];
-    o.flags = static_cast<std::uint32_t>(m.data[5]);
-    const bool have_all = have_ == 0xF;
-    const mr_crab::Output out = ctrl_.step(o, have_all ? &cur_ : nullptr);
+    const mr_crab::Output out = ctrl_.step(o, joints_.get());
     if (!out.ok) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000, "/joint_states 를 기다리는 중");
       return;
@@ -135,17 +115,7 @@ private:
     was_limited_ = out.elbow_limited;
 
     const bool dry = o.flags & mr_crab::kDryRun;
-    if (out.publish && !dry) {
-      trajectory_msgs::msg::JointTrajectory msg;
-      msg.joint_names.assign(kArm, kArm + 4);
-      trajectory_msgs::msg::JointTrajectoryPoint pt;
-      pt.positions.assign(out.target.begin(), out.target.end());
-      const double h = ctrl_.params().horizon;
-      pt.time_from_start.sec = static_cast<int32_t>(h);
-      pt.time_from_start.nanosec = static_cast<uint32_t>((h - static_cast<int32_t>(h)) * 1e9);
-      msg.points.push_back(pt);
-      traj_pub_->publish(msg);
-    }
+    if (out.publish && !dry) {traj_pub_->publish(mr_crab::make_trajectory(out.target, ctrl_.params().horizon));}
 
     std_msgs::msg::String st;
     char buf[64];
@@ -159,18 +129,18 @@ private:
 
     if (log_.is_open()) {
       const auto & t = ctrl_.target();
+      const mr_crab::Joints & cur = joints_.q;
       char line[512];
       std::snprintf(line, sizeof(line),
         "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%d,%.5f\n",
         o.t, o.x, o.y, o.size, out.cx, out.cy, out.size, ctrl_.vel_pan(), ctrl_.vel_tilt(), ctrl_.vel_depth(),
-        t[0], t[1], t[2], t[3], cur_[0], cur_[1], cur_[2], cur_[3], out.publish ? 1 : 0, out.elbow_s);
+        t[0], t[1], t[2], t[3], cur[0], cur[1], cur[2], cur[3], out.publish ? 1 : 0, out.elbow_s);
       log_ << line;
     }
   }
 
   mr_crab::FollowController ctrl_;
-  mr_crab::Joints cur_{};
-  unsigned have_ = 0;
+  mr_crab::JointCache joints_;
   bool was_limited_ = false;
   std::ofstream log_;
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr obs_sub_;

@@ -48,6 +48,26 @@ double slew(double cur, double want, double max_delta);
 /// 감속 하한 b(s). 영향 구간 밖이면 -inf (singularity_avoidance_controller 의 damper_bound 와 같음)
 double damper_bound(double s, double stop, double influence, double gain, double escape_gain);
 
+/// 목표가 실제로 바뀌었을 때만 보낸다 (hand_follow.py 의 maybe_publish). 같은 목표를 계속 다시 보내면 컨트롤러가 매번
+/// 측정값(잡음 포함)에서 궤적을 다시 계산해 제자리에서 떨 수 있다. 안 보내면 컨트롤러는 마지막 목표 자세를 유지한다.
+class PublishGate
+{
+public:
+  PublishGate(double rate, double eps) : rate_(rate), eps_(eps) {}
+  /// 보낼 차례면 target 을 보낸 것으로 기록하고 true
+  bool should_publish(double now, const std::array<double, 4> & target);
+  void invalidate() {has_sent_ = false;}                                    // 다음에 바로 보내게
+  void mark_sent(const std::array<double, 4> & t) {sent_ = t; has_sent_ = true;}   // 이미 보낸 것으로 (다시 보내지 않게)
+  int count() const {return n_pub_;}
+
+private:
+  double rate_, eps_;
+  bool has_sent_ = false;
+  std::array<double, 4> sent_{};
+  double last_pub_ = -1e9;
+  int n_pub_ = 0;
+};
+
 /// hand_follow.py 의 명령행 옵션과 같은 이름·기본값. 마지막 묶음이 특이점 감속
 struct Params
 {
@@ -103,6 +123,8 @@ struct Observation
   double y = 0.5;
   double size = 0;   // 손 크기 (손바닥 대각선 / 화면 높이)
   std::uint32_t flags = 0;
+  bool has_pose = false;   // hand_teleop: 손이 가운데일 때의 기준 자세 (Python 의 --pose-file, 관측 data[6:10])
+  std::array<double, 4> pose{};
 };
 
 struct Output
@@ -133,22 +155,18 @@ public:
   double vel_depth() const {return vel_depth_;}
   double depth_pos() const {return depth_pos_;}
   const std::string & note() const {return note_;}   // 앞뒤 이동 상태 ("fwd +3.0cm/s", "limit: …")
-  int publish_count() const {return n_pub_;}
+  int publish_count() const {return gate_.count();}
 
 private:
   void drive(double cx, double cy, double dt, const Joints & cur);
   void depth_step(double size, double dt, const Joints & cur, Output & out);
-  bool maybe_publish(double now);
   void zero_velocity();
 
   Params p_;
   OneEuro fx_, fy_, fs_;
   bool has_target_ = false;
   Joints target_{};
-  bool has_sent_ = false;
-  Joints sent_{};
-  double last_pub_ = -1e9;
-  int n_pub_ = 0;
+  PublishGate gate_;
   double vel_pan_ = 0, vel_tilt_ = 0, vel_depth_ = 0;
   double ref_ = 0;               // 0 이하 = 아직 안 정함
   std::vector<double> ref_buf_;
