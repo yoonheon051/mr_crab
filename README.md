@@ -20,7 +20,7 @@ OpenManipulator-X를 ROS 2 Jazzy에서 켜고, 끄고, 움직이는 스크립트
 | `go_home.py` | 팔 4축을 `home.json` 자세로 이동 (그리퍼는 그대로). C++ 판은 `go_home`([아래](#홈-이동-c-go_home)) |
 | `home.json` | 홈 자세 (joint1~4, rad) |
 | `ready.json` | 브링업 자세 (bringup이 켜질 때 팔이 가는 자세). 손 따라가기의 검지 제스처 목표 |
-| `dance.py` | 춤 동작 실행 후 홈 자세로 복귀 |
+| `dance.py` | 춤 동작 실행 후 홈 자세로 복귀. C++ 판은 `dance`([아래](#댄스-c-dance)) |
 | `moveit.sh` | MoveIt 실행 (bringup이 켜진 상태에서) |
 | `gripper_reboot.sh` | 그리퍼 모터 재부팅 (bringup은 꺼 둔 상태에서) |
 | `_run.sh` | 공통부: `dialout` 그룹이 셸에 없으면 `sg`로 다시 실행하고 `env.sh`를 source |
@@ -116,7 +116,7 @@ hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세�
    cd ~/mr_crab_ws
    source env.sh
    python3 go_home.py   # 홈 자세로 이동 (C++ 판: ros2 run mr_crab_control go_home home.json)
-   python3 dance.py     # 춤 (약 22초, 끝나면 홈으로 복귀)
+   python3 dance.py     # 춤 (약 22초, 끝나면 홈으로 복귀. C++ 판: ros2 run mr_crab_control dance home.json)
    ```
 
 ## 끄는 법
@@ -268,3 +268,17 @@ GO_HOME_CPP=1 ./bringup.sh                        # bringup 종료 때 C++ go_ho
 - `stop.sh`는 이 코드가 0일 때만 "전원을 꺼도 됩니다"를 띄웁니다. `go_home.py`와 달리 컨트롤러가 목표를 취소·중단했는데 `error_code`가 0인 경우도 실패(4)로 봅니다.
 - bringup의 종료 경로는 안전과 직결되므로 **기본은 계속 `go_home.py`** 입니다. `GO_HOME_CPP=1`을 주고, 빌드돼 있을 때만 C++ 판을 씁니다(없으면 `go_home.py`로 돌아갑니다).
 - 이동 시간·홈 판정은 `go_home.py` 공식과 무작위 자세 5000개에서 같고, 자세 파일 읽기와 함께 단위 테스트에 있습니다. **아직 실제 로봇으로는 확인하지 않았습니다.**
+
+### 댄스: C++ dance
+
+`dance.py`를 C++ 실행 파일 `dance`로 옮겼습니다(`cpp/mr_crab_control/src/dance.cpp`, 안무는 `src/dance_core.cpp`). 안무, 속도(1.2 rad/s, 구간 최소 0.7초), 그리퍼 시각과 값, 순서, 시간 제한이 같습니다.
+
+```bash
+./build_cpp.sh                                    # 처음 한 번
+ros2 run mr_crab_control dance home.json          # 춤 후 home.json 자세로 복귀
+ros2 run mr_crab_control dance home.json --ros-args -p max_speed:=0.8   # 더 천천히
+```
+
+- 종료 코드는 go_home과 같습니다(0 완료, 1 준비 안 됨, 2 거부, 3 시간 초과, 4 컨트롤러 실패, 130 중단). `dance.py`는 컨트롤러가 실패를 알려도 0으로 끝나지만, C++ 판은 4로 끝납니다.
+- Ctrl+C로 끝내도 이미 보낸 궤적은 컨트롤러가 끝까지 실행합니다(`dance.py`와 같음). 그리퍼 명령만 더 나가지 않습니다.
+- 원본 `dance.py`를 가짜 rclpy로 끝까지 돌려 보낸 궤적과 그리퍼 일정을 잡고, C++ 결과와 시작 자세 3가지에서 비교했습니다. 궤적 시각(sec/nanosec), 자세, 그리퍼 시각·값이 모두 같습니다(`compare_with_python.py`). **아직 실제 로봇으로는 확인하지 않았습니다.**
