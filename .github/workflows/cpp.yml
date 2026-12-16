@@ -1,0 +1,32 @@
+name: cpp
+
+# C++ 제어 패키지(cpp/mr_crab_control)를 ROS 2 Jazzy 에서 빌드하고, 시험과 원본 hand_follow.py 와의 비교를 돌린다
+on:
+  push:
+    paths: ["cpp/**", "hand_follow.py", ".github/workflows/cpp.yml"]
+  pull_request:
+    paths: ["cpp/**", "hand_follow.py", ".github/workflows/cpp.yml"]
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends python3-colcon-common-extensions
+      - name: build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --base-paths cpp --cmake-args -DCMAKE_BUILD_TYPE=Release
+      - name: test
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test --base-paths cpp --packages-select mr_crab_control --event-handlers console_direct+
+          colcon test-result --verbose
+      - name: compare with hand_follow.py
+        run: python3 cpp/mr_crab_control/test/compare_with_python.py

@@ -11,6 +11,8 @@ OpenManipulator-X를 ROS 2 Jazzy에서 켜고, 끄고, 움직이는 스크립트
 | `bringup.sh` | 하드웨어 bringup. 종료 시 홈 자세로 이동한 뒤 종료 |
 | `dashboard.py` / `dashboard.html` / `dashboard_rc.sh` | 웹 대시보드(관절 각도 + 카메라 영상 + 터미널). bringup이 자동으로 띄움 |
 | `hand_follow.sh` / `hand_follow.py` | 손 따라가기: 손바닥이 카메라 중앙에 오도록 관절을 움직이고, 주먹이면 그리퍼를 닫음 |
+| `hand_follow_cpp.sh` / `cpp/mr_crab_control/` | 손 따라가기의 제어 부분을 C++ 노드(`hand_follow_controller`)로 돌림. 팔꿈치 특이점 앞에서 앞뒤 이동을 멈춤. [아래](#손-따라가기-c-제어--팔꿈치-특이점-감속) 참고 |
+| `build_cpp.sh` | C++ 패키지 빌드 (`--test`면 시험까지). `env.sh`가 빌드 결과(`install/`)를 자동으로 source |
 | `hand_teleop.sh` / `hand_teleop.py` | 손 따라 움직이기(참참참): **고정된 카메라**로 손의 좌우/상하 위치를 보고 로봇팔이 같이 좌우/상하로 움직임 |
 | `teleop_pose.json` | 텔레오퍼레이션 기준 자세(손이 화면 가운데일 때). 위아래 ±13cm 범위가 대칭이 되도록 고른 자세 |
 | `stop.sh` | 다른 터미널에서 bringup을 안전하게 종료 |
@@ -166,6 +168,49 @@ cd ~/mr_crab_ws
   `./hand_follow.sh --no-depth`(앞뒤 이동 끔), `--no-gripper`(그리퍼 끔), `--dry-run`(로봇 명령 끔 — 이때도 떨리면 로봇이 아니라 영상/인식 문제).
 - 이미 적용된 완화책: 손 위치·크기에 One Euro 필터(`--smooth`, 기본 1.0Hz, 작을수록 부드럽고 반응은 느림), 속도 명령 가속도 제한(`--accel`, `--depth-accel`), 목표가 실제로 바뀔 때만 명령 전송(`--pub-eps`, `--pub-rate`, `--horizon`; 실측: 10Hz+horizon 0.4s는 명령→실제 지연 650ms에 속도가 톱니 모양(잔물결 57%)이었고, 30Hz+0.05s는 지연 135ms에 잔물결 29%(엔코더 양자화 바닥 ≈18%); 같은 목표를 반복 전송하면 컨트롤러가 매번 측정 잡음에서 궤적을 다시 계산해 제자리에서 떨 수 있음), 앞뒤 허용 오차 18%.
 - 그래도 떨리면 20초쯤 `./hand_follow.sh --log /tmp/hand.csv`로 기록한 뒤 `/tmp/hand.csv`를 확인하세요(원시/필터된 손 위치·크기, 속도 명령, 목표·현재 관절값, 명령 전송 여부). 5초마다 터미널에 `명령 N회/5s`도 나옵니다.
+
+## 손 따라가기: C++ 제어 + 팔꿈치 특이점 감속
+
+`hand_follow.py`의 제어 부분(필터, 좌우·상하·앞뒤 이동, 명령 전송)을 C++ 노드 `hand_follow_controller`로 옮기고, 앞뒤 이동에 **팔꿈치 특이점 감속**을 더했습니다. 인식, 제스처, 그리퍼, 자세 이동은 그대로 Python이 맡습니다.
+
+```mermaid
+flowchart LR
+    CAM["/camera1/image_raw"] --> PY["hand_follow.py --cpp<br/>MediaPipe · 제스처 · 그리퍼 · 자세 이동"]
+    PY -- "/hand_follow/observation<br/>[t, dt, x, y, size, flags]" --> CPP["hand_follow_controller (C++)<br/>필터 · 좌우/상하/앞뒤 · 특이점 감속"]
+    CPP -- "/hand_follow/controller_state" --> PY
+    JS["/joint_states"] --> CPP
+    CPP -- "/arm_controller/joint_trajectory" --> ARM["OpenManipulator-X"]
+```
+
+**왜 필요한가.** 팔이 쭉 펴지는 자세(joint3 ≈ -1.385 rad)는 joint3 한계(-1.5) **안쪽**에 있는 특이점입니다. 여기서는 joint2·3을 아무리 돌려도 카메라가 더 앞으로 나가지 않습니다. 기존 `hand_follow.py`는 감쇠 최소제곱(DLS)으로 관절 속도가 튀는 것만 막을 뿐, 이 자세로 들어가는 것 자체는 막지 않습니다. `--max-travel`(0.12 m)은 손을 놓칠 때마다 다시 0부터 세므로 막아 주지 못합니다. 로봇 없이 돌려 본 결과(아래 비교 스크립트, 손이 흔들리고 멀어졌다 가까워지며 두 번 놓치는 40초, **기본 설정**)에서 기존 Python은 팔꿈치 지표가 0.0008까지(거의 완전히 펴짐) 내려갔고, C++ 노드는 0.101에서 멈췄습니다.
+
+**무엇을 하나** ([singularity_analysis](https://github.com/yoonheon051/singularity_analysis)의 회피 컨트롤러와 같은 식을 OMX에 맞춤)
+- 팔꿈치 지표 s: joint4 위치 Jacobian의 두 열(joint2, joint3) 사이 각의 sin. 0이면 특이점이고, joint3에만 의존합니다. 평면 팔이라 손목·어깨 특이점은 해당하지 않습니다(joint1은 관절 각도로 바로 돌림).
+- s가 감속 구간(`elbow_stop` × `influence_factor` = 0.30, q3 ≈ -0.8 부근)에 들어오면 s가 줄어드는 속도를 b(s)로 제한해, 경계 `elbow_stop`(0.10, q3 ≈ -1.19)에 다가갈수록 앞으로 가는 속도가 0이 됩니다. 앞뒤 이동은 1자유도이므로 **앞으로 가는 속도만 줄이고**, 물러나는 방향과 좌우·상하는 그대로 둡니다. 이산 시간에서 경계를 넘는 걸음은 한 번 더 막습니다.
+- 감속이 걸리면 화면에 `(특이점 감속)` 또는 `limit: 특이점(팔꿈치)`이 뜨고, 노드 로그에 한 줄 남습니다.
+- 그 밖의 동작(필터, 한계, 전송 조건, 상태 문구)은 `hand_follow.py`와 **같습니다**. 감속을 끄면(`avoid_elbow:=false`) 원본 `control()`과 매 프레임 비트 단위로 같은 명령을 냅니다(아래 비교 스크립트로 확인).
+
+**실행** (bringup이 켜진 상태)
+```bash
+cd ~/mr_crab_ws
+./build_cpp.sh                    # 처음 한 번 (시험까지: ./build_cpp.sh --test)
+./hand_follow_cpp.sh --dry-run    # 1) 로봇은 안 움직이고 인식·계산만
+./hand_follow_cpp.sh              # 2) 실제 제어. 종료는 Ctrl+C (C++ 노드도 같이 꺼짐)
+```
+- `hand_follow_cpp.sh`의 인자는 `hand_follow.py`로 갑니다(`--dry-run`, `--topic`, `--pose-file`, `--confirm` 같은 인식·제스처 옵션). 제어 옵션은 C++ 노드 매개변수로 줍니다. 이름은 같고 `-`가 `_`입니다.
+  ```bash
+  OMX_CTRL_ARGS="-p gain:=1.0 -p pan_sign:=1.0" ./hand_follow_cpp.sh
+  OMX_CTRL_ARGS="-p avoid_elbow:=false" ./hand_follow_cpp.sh       # 감속 끄기 (원본과 같은 동작)
+  OMX_CTRL_ARGS="-p log:=/tmp/hand.csv" ./hand_follow_cpp.sh       # 기록 (원본 --log 열 + elbow_s)
+  ```
+- 특이점 감속 매개변수: `avoid_elbow`(true), `elbow_stop`(0.10), `influence_factor`(3.0), `damper_gain`(2.0 1/s, 클수록 경계 가까이까지 빨리 다가감), `escape_gain`(0, 경계 안쪽에서 스스로 벗어나지 않음).
+- 기존 `./hand_follow.sh`(Python만)는 그대로 있습니다. `hand_teleop`은 바꾸지 않았습니다. 기본 범위(위아래 ±8 cm)에서는 팔꿈치 지표가 0.63 아래로 내려가지 않고, `--z-range 0.13`까지 올려도 0.24입니다.
+
+**시험**
+- `colcon test`: 기구학이 Python과 같은지, 지표가 singularity_analysis의 정의와 같은지, 이벤트(정지·자세 이동) 처리, 그리고 손이 계속 멀리 있을 때의 닫힌 루프(감속 없으면 지표 0까지, 있으면 0.10에서 멈추고 손이 가까워지면 다시 물러남)를 확인합니다.
+- `python3 cpp/mr_crab_control/test/compare_with_python.py`: 원본 `hand_follow.py`의 `control()`을 그대로 불러(ROS·카메라 없이) 같은 관측을 넣고 C++과 비교합니다.
+- CI(`.github/workflows/cpp.yml`)가 ROS 2 Jazzy 컨테이너에서 빌드·시험·비교를 돌립니다.
+- **아직 실제 로봇으로는 확인하지 않았습니다.** 처음에는 `--dry-run`으로 화면의 `[C++] …` 상태를 보고, 팔 주변을 비운 뒤 손을 천천히 멀리 해서 팔이 펴지기 전에 `limit: 특이점(팔꿈치)`로 멈추는지 확인하세요.
 
 ## 손 따라 움직이기 (hand_teleop, 카메라 고정)
 
