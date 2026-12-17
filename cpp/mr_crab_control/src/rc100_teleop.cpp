@@ -263,7 +263,7 @@ private:
       return;
     }
     GripperCommand::Goal g;
-    g.command.position = open ? kGripOpen : kGripClose;
+    g.command.position = open ? mr_crab::kGripOpen : mr_crab::kGripClose;
     g.command.max_effort = 0.0;
     gripper_->async_send_goal(g);
   }
