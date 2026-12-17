@@ -23,10 +23,11 @@
 #include <string>
 #include <vector>
 
+#include "mr_crab_control/omx_planar.hpp"
+
 namespace mr_crab
 {
 
-using Joints = std::array<double, 4>;   // joint1 ~ joint4 (rad)
 
 /// One Euro 필터: 가만히 있을 땐 강하게 평활(떨림 제거), 빠르게 움직일 땐 약하게(지연 최소화)
 class OneEuro
@@ -56,15 +57,15 @@ class PublishGate
 public:
   PublishGate(double rate, double eps) : rate_(rate), eps_(eps) {}
   /// 보낼 차례면 target 을 보낸 것으로 기록하고 true
-  bool should_publish(double now, const std::array<double, 4> & target);
+  bool should_publish(double now, const Joints & target);
   void invalidate() {has_sent_ = false;}                                    // 다음에 바로 보내게
-  void mark_sent(const std::array<double, 4> & t) {sent_ = t; has_sent_ = true;}   // 이미 보낸 것으로 (다시 보내지 않게)
+  void mark_sent(const Joints & t) {sent_ = t; has_sent_ = true;}   // 이미 보낸 것으로 (다시 보내지 않게)
   int count() const {return n_pub_;}
 
 private:
   double rate_, eps_;
   bool has_sent_ = false;
-  std::array<double, 4> sent_{};
+  Joints sent_{};
   double last_pub_ = -1e9;
   int n_pub_ = 0;
 };
@@ -125,7 +126,7 @@ struct Observation
   double size = 0;   // 손 크기 (손바닥 대각선 / 화면 높이)
   std::uint32_t flags = 0;
   bool has_pose = false;   // hand_teleop: 손이 가운데일 때의 기준 자세 (Python 의 --pose-file, 관측 data[6:10])
-  std::array<double, 4> pose{};
+  Joints pose{};
 };
 
 struct Output

@@ -6,22 +6,22 @@
 namespace mr_crab
 {
 
-std::vector<DanceStep> default_choreography(const Pose4 & home)
+std::vector<DanceStep> default_choreography(const Joints & home)
 {
   // (joint1, joint2, joint3, joint4). joint2/3 은 테이블에 닿지 않도록 위쪽 자세 위주로 제한
-  const Pose4 ready{0.0, -0.8, 0.8, 0.3};
-  const Pose4 sway_l{0.6, -0.6, 0.6, 0.0};
-  const Pose4 sway_r{-0.6, -0.6, 0.6, 0.0};
-  const Pose4 nod_up{0.0, -0.6, 0.6, 1.2};
-  const Pose4 nod_dn{0.0, -0.6, 0.6, -0.8};
-  const Pose4 rock_a{0.4, -0.2, 0.2, 0.8};
-  const Pose4 rock_b{-0.4, -0.9, 1.0, 0.0};
-  const Pose4 spin_l{1.5, -0.7, 0.7, 0.3};
-  const Pose4 spin_r{-1.5, -0.7, 0.7, 0.3};
+  const Joints ready{0.0, -0.8, 0.8, 0.3};
+  const Joints sway_l{0.6, -0.6, 0.6, 0.0};
+  const Joints sway_r{-0.6, -0.6, 0.6, 0.0};
+  const Joints nod_up{0.0, -0.6, 0.6, 1.2};
+  const Joints nod_dn{0.0, -0.6, 0.6, -0.8};
+  const Joints rock_a{0.4, -0.2, 0.2, 0.8};
+  const Joints rock_b{-0.4, -0.9, 1.0, 0.0};
+  const Joints spin_l{1.5, -0.7, 0.7, 0.3};
+  const Joints spin_r{-1.5, -0.7, 0.7, 0.3};
 
   std::vector<DanceStep> s;
-  auto add = [&s](const Pose4 & pose, std::optional<double> grip) {s.push_back({pose, grip});};
-  auto twice = [&add](const Pose4 & a, const Pose4 & b) {
+  auto add = [&s](const Joints & pose, std::optional<double> grip) {s.push_back({pose, grip});};
+  auto twice = [&add](const Joints & a, const Joints & b) {
       for (int i = 0; i < 2; ++i) {
         add(a, kGripClose);
         add(b, kGripOpen);
@@ -41,10 +41,10 @@ std::vector<DanceStep> default_choreography(const Pose4 & home)
   return s;
 }
 
-DancePlan plan_dance(const std::vector<DanceStep> & steps, const Pose4 & start, const DanceParams & p)
+DancePlan plan_dance(const std::vector<DanceStep> & steps, const Joints & start, const DanceParams & p)
 {
   DancePlan plan;
-  Pose4 prev = start;
+  Joints prev = start;
   double t = 0.0;
   for (const auto & step : steps) {
     if (step.grip) {plan.grips.push_back({t, *step.grip});}

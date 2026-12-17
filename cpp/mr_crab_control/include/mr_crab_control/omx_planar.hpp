@@ -10,10 +10,18 @@
 //   OMX 에서는 펴지는 쪽 특이점(q3 ≈ -1.385 rad)이 joint3 한계(-1.5) 안에 있다. 접히는 쪽(≈ +1.756)은 한계 밖.
 #pragma once
 
+#include <algorithm>
 #include <array>
 
 namespace mr_crab
 {
+
+using Joints = std::array<double, 4>;   // joint1 ~ joint4 (rad)
+inline const char * const kArmJoints[4] = {"joint1", "joint2", "joint3", "joint4"};
+constexpr double kPi = 3.14159265358979323846;
+
+/// min(max()) 순서 그대로 (Python 판과 비트 단위로 같은 결과를 내야 하므로 std::clamp 로 바꾸지 않음)
+inline double clamp(double v, double lo, double hi) {return std::min(std::max(v, lo), hi);}
 
 struct Vec2
 {
@@ -35,6 +43,8 @@ struct Range
 constexpr Range kJoint2{-1.5, 1.5};
 constexpr Range kJoint3{-1.5, 1.4};
 constexpr Range kJoint4{-1.7, 1.97};
+
+inline bool in_range(double v, Range r) {return r.lo <= v && v <= r.hi;}
 
 /// y축 회전: 양(+)이면 위쪽(+z) 벡터가 앞쪽(+x)으로 기운다
 Vec2 rot(double th, Vec2 v);

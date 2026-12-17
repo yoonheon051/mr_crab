@@ -37,13 +37,12 @@ int print_dance(int argc, char ** argv)
     std::fprintf(stderr, "%s\n", err.c_str());
     return 1;
   }
-  mr_crab::Pose4 home{};
-  for (const auto & kv : file) {
-    if (kv.first.size() == 6 && kv.first.compare(0, 5, "joint") == 0 && kv.first[5] >= '1' && kv.first[5] <= '4') {
-      home[kv.first[5] - '1'] = kv.second;
-    }
+  mr_crab::Joints home{};
+  if (!mr_crab::pose_to_joints(file, home, err)) {
+    std::fprintf(stderr, "%s: %s\n", argv[2], err.c_str());
+    return 1;
   }
-  const mr_crab::Pose4 start{std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6])};
+  const mr_crab::Joints start{std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6])};
   const auto plan = mr_crab::plan_dance(mr_crab::default_choreography(home), start);
   for (const auto & pt : plan.points) {
     std::printf("point,%.17g,%.17g,%.17g,%.17g,%.17g\n", pt.t, pt.pose[0], pt.pose[1], pt.pose[2], pt.pose[3]);

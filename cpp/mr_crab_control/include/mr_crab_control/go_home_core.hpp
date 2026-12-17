@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "mr_crab_control/omx_planar.hpp"
+
 namespace mr_crab
 {
 
@@ -40,5 +42,8 @@ HomePlan plan_home(const PoseList & pose, const std::map<std::string, double> & 
 
 /// state 에 pose 의 모든 관절이 있는지
 bool has_all_joints(const PoseList & pose, const std::map<std::string, double> & state);
+
+/// pose 에서 joint1~4 를 꺼낸다. 하나라도 없으면 false 와 err ("joint3 가 없습니다")
+bool pose_to_joints(const PoseList & pose, Joints & out, std::string & err);
 
 }  // namespace mr_crab

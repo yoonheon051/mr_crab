@@ -3,5 +3,5 @@
 if ! id -nG | tr ' ' '\n' | grep -qx dialout; then
   exec sg dialout -c "bash $(printf '%q ' "$0" "$@")"
 fi
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # 이 저장소 폴더 (부른 스크립트가 써도 됨)
 source "$DIR/env.sh"

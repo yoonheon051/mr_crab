@@ -13,8 +13,6 @@
 namespace mr_crab
 {
 
-inline const char * const kArmJoints[4] = {"joint1", "joint2", "joint3", "joint4"};
-
 /// /joint_states 에서 joint1~4 위치를 모아 둔다
 struct JointCache
 {

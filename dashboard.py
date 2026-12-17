@@ -46,7 +46,7 @@ JOINT_HZ = 15      # 관절 상태 전송 주기
 POLL_S = 0.005     # 새 영상 프레임 확인 주기 (프레임이 오면 최대 5ms 안에 전송)
 VIDEO_MAX_W = 640
 
-# 관절 한계 (URDF open_manipulator_x_arm.urdf.xacro 기준, rad / 그리퍼는 m). 서버에서 한 번 더 클램프한다.
+# 관절 소프트웨어 안전 범위 (rad / 그리퍼는 m). URDF 한계보다 좁게 잡은 값이다 (README '관절 안전 범위'). 서버에서 한 번 더 클램프한다.
 ARM = ["joint1", "joint2", "joint3", "joint4"]
 LIMITS = {"joint1": (-3.14, 3.14), "joint2": (-1.5, 1.5), "joint3": (-1.5, 1.4), "joint4": (-1.7, 1.97),
           "gripper_left_joint": (-0.011, 0.02)}
@@ -87,9 +87,8 @@ class Bridge(Node):
         clamp=False는 신뢰하는 home.json 전용. 새 목표는 진행 중인 목표를 대체한다."""
         if self.locked:
             return False, "종료 중이라 제어가 잠겼습니다"
-        with self.lock:
-            cur = {n: self.joints[n][0] for n in ARM if n in self.joints}
-        if len(cur) < len(ARM):
+        cur = self._cur_arm()
+        if cur is None:
             return False, "/joint_states를 아직 받지 못했습니다"
         if not self.arm_client.wait_for_server(timeout_sec=0.0):
             return False, "arm_controller 액션 서버가 없습니다"
@@ -100,13 +99,7 @@ class Bridge(Node):
         if delta < 0.005:
             return True, "이미 목표 위치입니다"
         T = max(delta / MAX_SPEED, MIN_TIME)
-        goal = FollowJointTrajectory.Goal()
-        goal.trajectory.joint_names = ARM
-        pt = JointTrajectoryPoint()
-        pt.positions = goal_pos
-        pt.time_from_start = Duration(sec=int(T), nanosec=int((T % 1) * 1e9))
-        goal.trajectory.points = [pt]
-        self.arm_client.send_goal_async(goal)
+        self._send_arm(goal_pos, Duration(sec=int(T), nanosec=int((T % 1) * 1e9)))
         return True, f"이동 {T:.1f}초"
 
     def move_gripper(self, pos):
@@ -131,18 +124,27 @@ class Bridge(Node):
 
     def stop_arm(self):
         """현재 위치를 새 목표로 보내 진행 중인 이동을 멈춘다 (잠금 중에도 허용)."""
+        cur = self._cur_arm()
+        if cur is None or not self.arm_client.wait_for_server(timeout_sec=0.0):
+            return False, "정지 명령을 보낼 수 없습니다"
+        self._send_arm([cur[n] for n in ARM], Duration(sec=0, nanosec=300_000_000))
+        return True, "정지"
+
+    def _cur_arm(self):
+        """지금 팔 4축 위치 {joint: rad}. 아직 다 받지 못했으면 None"""
         with self.lock:
             cur = {n: self.joints[n][0] for n in ARM if n in self.joints}
-        if len(cur) < len(ARM) or not self.arm_client.wait_for_server(timeout_sec=0.0):
-            return False, "정지 명령을 보낼 수 없습니다"
+        return cur if len(cur) == len(ARM) else None
+
+    def _send_arm(self, positions, duration):
+        """팔 4축을 positions 로 duration 동안 움직이는 궤적 목표를 보낸다 (결과는 기다리지 않음)"""
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = ARM
         pt = JointTrajectoryPoint()
-        pt.positions = [cur[n] for n in ARM]
-        pt.time_from_start = Duration(sec=0, nanosec=300_000_000)
+        pt.positions = positions
+        pt.time_from_start = duration
         goal.trajectory.points = [pt]
         self.arm_client.send_goal_async(goal)
-        return True, "정지"
 
     def on_image(self, msg, hand=False):
         now = time.monotonic()

@@ -13,13 +13,10 @@ namespace mr_crab
 
 namespace
 {
-constexpr double kPi = 3.14159265358979323846;
 constexpr double kHfov = 1.05;   // C270 대략적인 화각(rad). 화면 오차 → 각도 오차 환산용
 constexpr double kVfov = 0.80;
 constexpr double kLead2 = 0.35;  // 앞뒤 이동 중 목표가 실제 자세보다 앞서갈 수 있는 최대 관절 각도 차(rad)
 constexpr int kRefFrames = 15;   // 기준 손 크기를 정할 때 평균하는 프레임 수
-
-double clamp(double v, double lo, double hi) {return std::min(std::max(v, lo), hi);}
 
 double deadband(double e, double band)
 {
@@ -260,7 +257,7 @@ void FollowController::depth_step(double size, double dt, const Joints & cur, Ou
   note_ = buf;
 }
 
-bool PublishGate::should_publish(double now, const std::array<double, 4> & target)
+bool PublishGate::should_publish(double now, const Joints & target)
 {
   if (now - last_pub_ < 1.0 / rate_) {return false;}
   if (has_sent_) {
