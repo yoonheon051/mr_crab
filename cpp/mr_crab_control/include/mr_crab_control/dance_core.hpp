@@ -3,18 +3,17 @@
 // 그리퍼 명령은 그 자세로 움직이기 시작하는 시각에 보낸다.
 #pragma once
 
-#include <array>
 #include <optional>
 #include <vector>
+
+#include "mr_crab_control/omx_planar.hpp"
 
 namespace mr_crab
 {
 
-using Pose4 = std::array<double, 4>;   // joint1~4 (rad)
-
 struct DanceStep
 {
-  Pose4 pose;
+  Joints pose;
   std::optional<double> grip;   // 그리퍼 간격 (m). 없으면 그대로 둔다
 };
 
@@ -29,11 +28,11 @@ constexpr double kGripOpen = 0.019;
 constexpr double kGripClose = -0.006;
 
 /// dance.py 의 STEPS: 흔들기 → 끄덕이기 → 흔들흔들 → 돌기 → 홈
-std::vector<DanceStep> default_choreography(const Pose4 & home);
+std::vector<DanceStep> default_choreography(const Joints & home);
 
 struct DancePoint
 {
-  Pose4 pose;
+  Joints pose;
   double t;   // 시작부터 이 자세에 도착하는 시각 (s)
 };
 
@@ -51,6 +50,6 @@ struct DancePlan
 };
 
 /// start = 지금 팔 자세
-DancePlan plan_dance(const std::vector<DanceStep> & steps, const Pose4 & start, const DanceParams & p = {});
+DancePlan plan_dance(const std::vector<DanceStep> & steps, const Joints & start, const DanceParams & p = {});
 
 }  // namespace mr_crab

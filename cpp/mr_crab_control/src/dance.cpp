@@ -28,7 +28,6 @@ using namespace std::chrono_literals;
 namespace
 {
 constexpr int kInterrupted = 130;
-const char * const kJoints[4] = {"joint1", "joint2", "joint3", "joint4"};
 
 builtin_interfaces::msg::Duration to_duration(double t)
 {
@@ -57,15 +56,10 @@ int run(const rclcpp::Node::SharedPtr & node, const std::string & pose_arg)
     std::fprintf(stderr, "dance: 자세 파일 오류 — %s\n", err.c_str());
     return 1;
   }
-  const std::map<std::string, double> by_name(file.begin(), file.end());
-  mr_crab::Pose4 home{};
-  for (int j = 0; j < 4; ++j) {
-    const auto it = by_name.find(kJoints[j]);
-    if (it == by_name.end()) {
-      std::fprintf(stderr, "dance: 자세 파일에 %s 가 없습니다.\n", kJoints[j]);
-      return 1;
-    }
-    home[j] = it->second;
+  mr_crab::Joints home{};
+  if (!mr_crab::pose_to_joints(file, home, err)) {
+    std::fprintf(stderr, "dance: 자세 파일에 %s.\n", err.c_str());
+    return 1;
   }
 
   std::map<std::string, double> state;
@@ -76,7 +70,7 @@ int run(const rclcpp::Node::SharedPtr & node, const std::string & pose_arg)
   rclcpp::executors::SingleThreadedExecutor exec;
   exec.add_node(node);
   const auto have_all = [&state] {
-      for (const char * n : kJoints) {
+      for (const char * n : mr_crab::kArmJoints) {
         if (!state.count(n)) {return false;}
       }
       return true;
@@ -103,12 +97,12 @@ int run(const rclcpp::Node::SharedPtr & node, const std::string & pose_arg)
   }
 
   // dance.py 처럼 /joint_states 를 처음 다 받았을 때의 자세에서 시작한다
-  const mr_crab::Pose4 start{state["joint1"], state["joint2"], state["joint3"], state["joint4"]};
+  const mr_crab::Joints start{state["joint1"], state["joint2"], state["joint3"], state["joint4"]};
   const auto steps = mr_crab::default_choreography(home);
   const mr_crab::DancePlan plan = mr_crab::plan_dance(steps, start, p);
 
   FollowJointTrajectory::Goal goal;
-  goal.trajectory.joint_names.assign(kJoints, kJoints + 4);
+  goal.trajectory.joint_names.assign(mr_crab::kArmJoints, mr_crab::kArmJoints + 4);
   for (const auto & pt : plan.points) {
     trajectory_msgs::msg::JointTrajectoryPoint m;
     m.positions.assign(pt.pose.begin(), pt.pose.end());

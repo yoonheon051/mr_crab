@@ -111,6 +111,19 @@ bool has_all_joints(const PoseList & pose, const std::map<std::string, double> &
   return std::all_of(pose.begin(), pose.end(), [&](const auto & kv) {return state.count(kv.first) > 0;});
 }
 
+bool pose_to_joints(const PoseList & pose, Joints & out, std::string & err)
+{
+  for (int j = 0; j < 4; ++j) {
+    const auto it = std::find_if(pose.begin(), pose.end(), [&](const auto & kv) {return kv.first == kArmJoints[j];});
+    if (it == pose.end()) {
+      err = std::string(kArmJoints[j]) + " 가 없습니다";
+      return false;
+    }
+    out[j] = it->second;
+  }
+  return true;
+}
+
 HomePlan plan_home(const PoseList & pose, const std::map<std::string, double> & state, const HomeParams & p)
 {
   HomePlan plan;

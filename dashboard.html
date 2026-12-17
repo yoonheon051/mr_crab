@@ -23,7 +23,8 @@
   .row { display:grid; grid-template-columns:70px 1fr 150px; gap:10px; align-items:center; margin:7px 0; }
   .row .name { color:var(--dim); }
   .bar { position:relative; height:10px; background:#10131800; border:1px solid var(--line); border-radius:5px; }
-  .bar i { position:absolute; top:-1px; width:3px; height:10px; background:var(--acc); border-radius:2px; transform:translateX(-50%); }
+  .bar i { position:absolute; top:-1px; width:3px; height:10px; background:var(--acc); border-radius:2px; transform:translateX(-50%);
+          z-index:1; pointer-events:none; }
   .bar b { position:absolute; left:50%; top:0; width:1px; height:100%; background:var(--line); }
   .bar input[type=range] { position:absolute; left:-6px; width:calc(100% + 12px); top:-4px; height:18px; margin:0; background:none;
                            -webkit-appearance:none; appearance:none; }
@@ -31,7 +32,6 @@
   .bar input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:18px; margin-top:0; border-radius:4px;
                            background:var(--warn); border:1px solid #0006; cursor:pointer; }
   .bar input[type=range]:disabled::-webkit-slider-thumb { background:#4a5160; cursor:default; }
-  .bar i { z-index:1; pointer-events:none; }
   .num { width:62px; background:#10131800; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:2px 4px;
          font:inherit; font-family:ui-monospace, monospace; text-align:right; }
   .num:disabled { opacity:.5; }
@@ -78,13 +78,13 @@
 const token = new URLSearchParams(location.search).get('t') || '';
 const wsBase = `ws://${location.host}`;
 
-// ── 관절 ──  [표시 이름, 하한(rad), 상한(rad)]
+// ── 관절 ──  [표시 이름, 하한(rad), 상한(rad)]. dashboard.py 의 LIMITS(서버에서 한 번 더 자름)와 같은 값
 const JOINTS = {
   joint1: ['joint1', -3.14, 3.14],
   joint2: ['joint2', -1.5, 1.5],
   joint3: ['joint3', -1.5, 1.4],
   joint4: ['joint4', -1.7, 1.97],
-  gripper_left_joint: ['gripper', -0.01, 0.019],
+  gripper_left_joint: ['gripper', -0.011, 0.02],
 };
 const rows = document.getElementById('rows');
 const els = {};
@@ -107,9 +107,7 @@ for (const [k, [label, lo, hi]] of Object.entries(JOINTS)) {
 }
 const toDisp = (k, p) => isGrip(k) ? p * 1000 : p * R2D;
 const fromDisp = (k, v) => isGrip(k) ? v / 1000 : v * D2R;
-let actual = {};
 function showJoints(j) {
-  actual = j;
   for (const [k, [, lo, hi]] of Object.entries(JOINTS)) {
     if (!(k in j)) continue;
     const e = els[k], p = j[k][0];
@@ -118,7 +116,7 @@ function showJoints(j) {
     // 사용자가 만지는 중이거나 방금 명령을 보냈으면 목표값(슬라이더)을 그대로 두고, 아니면 실제 위치를 따라간다
     if (!e.drag && Date.now() > e.hold && document.activeElement !== e.num) {
       e.slider.value = p;
-      e.num.value = toDisp(k, p).toFixed(isGrip(k) ? 1 : 1);
+      e.num.value = toDisp(k, p).toFixed(1);
     }
   }
 }

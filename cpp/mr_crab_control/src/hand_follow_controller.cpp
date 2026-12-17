@@ -12,7 +12,6 @@
 #include <stdexcept>
 #include <string>
 
-#include <builtin_interfaces/msg/duration.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>

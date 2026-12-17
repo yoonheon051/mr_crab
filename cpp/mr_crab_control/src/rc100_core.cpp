@@ -9,11 +9,6 @@
 namespace mr_crab
 {
 
-namespace
-{
-bool in_range(double v, Range r) {return r.lo <= v && v <= r.hi;}
-}  // namespace
-
 std::string rc100_names(std::uint16_t b)
 {
   static const char * const kNames[10] = {"U", "D", "L", "R", "1", "2", "3", "4", "5", "6"};
@@ -170,7 +165,7 @@ JogOutput JogController::step(double now, const Joints * cur)
   const bool outside = !in_range(target_[1], kJoint2) || !in_range(target_[2], kJoint3) || !in_range(target_[3], kJoint4);
   const char * why = !out.limited ? "" : outside ? " (안전 범위 밖: 4번으로 시작 자세)" : " (한계)";
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "%sj1 %+.0f° x %.1fcm z %.1fcm%s", note_.c_str(), target_[0] * 57.29577951308232,
+  std::snprintf(buf, sizeof(buf), "%sj1 %+.0f° x %.1fcm z %.1fcm%s", note_.c_str(), target_[0] * (180.0 / kPi),
     pp.p4.x * 100, pp.p4.z * 100, why);
   note_ = buf;
 

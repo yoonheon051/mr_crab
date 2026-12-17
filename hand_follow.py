@@ -6,11 +6,10 @@
 - 손이 화면에서 차지하는 크기(= 거리 대용)를 시작할 때의 크기로 유지하도록 팔을 앞뒤로 움직인다: 손이 작아지면(멀어지면) 다가가고,
   커지면(가까워지면) 물러난다. joint2·3을 평면 역기구학으로 풀어 카메라가 시선 방향으로 평행 이동하게 하고 joint4가 기울기를 보상한다.
 - 제스처(손가락 접힘 기준, 서로 겹치지 않음):
-    주먹(네 손가락 모두 접힘) → 그리퍼 닫기 / 손 펴기(접힌 손가락 1개 이하) → 그리퍼 열기
+    주먹(네 손가락 모두 접힘) → 그리퍼 닫기 / 손 펴기(접힌 손가락 1개 이하) → 그리퍼 열기 (몇 프레임 연속일 때만 바꿈)
     중지·약지 접고 새끼는 폄(검지는 상관없음) → 팔이 그 자리에서 정지, 풀면 다시 추적 (그리퍼는 그대로)
     검지만 펴고 나머지 셋을 접음 → 브링업 자세(ready.json = bringup이 켜질 때 팔이 가는 자세 [0,-1,1,0])로 천천히 이동
       (이동 중 추적 중단, 도착 후 손가락을 풀 때까지 대기). 접힌 홈 자세로 보내려면 --pose-file home.json
-- 주먹(네 손가락 모두 접힘) → 그리퍼 닫기, 손 펴기(접힌 손가락 1개 이하) → 열기. 몇 프레임 연속일 때만 바꾼다.
 - 손이 사라지면 그 자리에서 멈춘다(홈으로 가지 않는다). 종료(Ctrl+C)해도 그 자세 그대로다.
 - 인식 결과를 그린 영상은 /camera1/image_hand 로 나가고, 대시보드가 있으면 자동으로 그 영상을 보여 준다.
 - --cpp: 팔 제어(필터·좌우/상하/앞뒤·전송)를 C++ 노드 hand_follow_controller(cpp/mr_crab_control)에 맡기고, 여기서는 인식·제스처·
@@ -46,6 +45,10 @@ ARM = ["joint1", "joint2", "joint3", "joint4"]
 # --cpp: /<CPP_NS>/observation = [t, dt, x, y, size, flags, *obs_extra()] (flags 는 cpp/mr_crab_control/include/mr_crab_control/follow_core.hpp 의 ObsFlag)
 OBS_ABSENT, OBS_HOLD, OBS_PAUSED, OBS_RESYNC, OBS_STOP, OBS_DRY_RUN = 1, 2, 4, 8, 16, 32
 GRIP_OPEN, GRIP_CLOSE = 0.019, -0.006      # dance.py와 같은 값 (m)
+# 검지 제스처의 자세 이동: go_home.py 와 같은 규칙 (가장 많이 움직이는 관절이 HOME_SPEED, 시간은 [MIN, MAX] 로 자름)
+HOME_SPEED = 0.35          # rad/s
+HOME_MIN_TIME, HOME_MAX_TIME = 3.0, 20.0
+HOME_TOL = 0.02            # rad, 이보다 덜 떨어져 있으면 이미 그 자세
 HFOV, VFOV = 1.05, 0.80                    # C270 대략적인 화각(rad). 화면 오차 → 각도 오차 환산용
 # 손 랜드마크 번호: 손목 0, 손가락 (끝, PIP): 검지 8/6, 중지 12/10, 약지 16/14, 새끼 20/18, 뿌리(MCP) 5/9/13/17
 FINGERS = [(8, 6), (12, 10), (16, 14), (20, 18)]
@@ -146,9 +149,6 @@ def classify(flags):
     return None
 
 
-HOME_SPEED = 0.35   # rad/s, go_home.py와 같은 속도로 천천히
-
-
 def make_landmarker(model, running_mode):
     return vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(model)), running_mode=running_mode, num_hands=1,
@@ -208,7 +208,7 @@ class HandFollow(Node):
         self.grip = ActionClient(self, GripperCommand, "/gripper_controller/gripper_cmd")
         self.lm = make_landmarker(a.model, vision.RunningMode.VIDEO)
         # --cpp: 제어는 C++ 노드가 한다. 여기서는 관측과 이벤트(정지 시작·자세 이동 끝)만 보낸다
-        self.cpp = getattr(a, "cpp", False)   # 옵션이 없는 호출자(시험 등)도 있어 getattr
+        self.cpp = a.cpp
         self.cpp_event = 0                    # 다음 관측에 실어 보낼 OBS_STOP / OBS_RESYNC
         self.cpp_note = "waiting C++ node"
         self._cpp_seen = 0.0
@@ -339,11 +339,11 @@ class HandFollow(Node):
         if self.home is None or not all(j in self.cur for j in ARM):
             return
         delta = max(abs(self.home[j] - self.cur[j]) for j in ARM)
-        if delta < 0.02:
+        if delta < HOME_TOL:
             print(f"[hand] 이미 {self.pose_label()} 자세입니다.", flush=True)
             self.after_home = True
             return
-        T = min(max(delta / a.home_speed, 3.0), 20.0)
+        T = min(max(delta / a.home_speed, HOME_MIN_TIME), HOME_MAX_TIME)
         if a.dry_run:
             print(f"[hand] 검지 제스처 인식 (dry-run이라 이동하지 않음, 실제로는 {self.pose_label()} 자세로 {T:.1f}초 걸림)", flush=True)
             self.after_home = True
@@ -555,8 +555,6 @@ def run(a, node_cls, banner):
     if node.log:
         node.log.close()
     rclpy.try_shutdown()
-
-
 
 
 def main():

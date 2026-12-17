@@ -7,15 +7,12 @@
 #include <string>
 #include <vector>
 
+#include "check.hpp"
 #include "mr_crab_control/omx_planar.hpp"
 #include "mr_crab_control/rc100_core.hpp"
 
 namespace
 {
-int g_fail = 0;
-#define CHECK(cond) do {if (!(cond)) {std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_fail;}} while (0)
-#define CHECK_NEAR(a, b, tol) do {const double a_ = (a), b_ = (b); if (!(std::fabs(a_ - b_) <= (tol))) { \
-  std::printf("FAIL %s:%d: %s = %.10g, expected %.10g\n", __FILE__, __LINE__, #a, a_, b_); ++g_fail;}} while (0)
 
 using namespace mr_crab;
 
@@ -223,10 +220,5 @@ int main()
   test_limits();
   test_lead_and_timeout();
   test_events();
-  if (g_fail) {
-    std::printf("%d 개 실패\n", g_fail);
-    return 1;
-  }
-  std::printf("모두 통과\n");
-  return 0;
+  return mr_crab_test::check_summary();
 }

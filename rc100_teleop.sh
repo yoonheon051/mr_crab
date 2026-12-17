@@ -5,8 +5,7 @@
 #   RC100_PORT=/dev/ttyUSB1 ./rc100_teleop.sh
 #   ./rc100_teleop.sh --dry-run            # 팔은 움직이지 않고 버튼 입력만 확인
 # 그 밖의 노드 매개변수는 OMX_CTRL_ARGS 로 준다: OMX_CTRL_ARGS="-p yaw_speed:=0.3 -p lin_speed:=0.02" ./rc100_teleop.sh
-source "$(dirname "$0")/_run.sh"   # 시리얼 포트를 열려면 dialout 그룹이 필요
-DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$(dirname "$0")/_run.sh"   # 시리얼 포트를 열려면 dialout 그룹이 필요. DIR(이 폴더)도 정해 준다
 if ! ros2 pkg prefix mr_crab_control >/dev/null 2>&1; then
   echo "[rc100] mr_crab_control 이 빌드되지 않았습니다. 먼저 ./build_cpp.sh 를 실행하세요." >&2
   exit 1
@@ -14,7 +13,7 @@ fi
 DRY=false
 [[ "${1:-}" == "--dry-run" ]] && DRY=true
 PORT="${RC100_PORT:-/dev/ttyUSB0}"
-if [[ "$PORT" == "${OMX_PORT:-/dev/ttyACM0}" ]]; then
+if [[ "$PORT" == "$OMX_PORT" ]]; then
   echo "[rc100] $PORT 는 로봇팔 포트입니다. RC100_PORT 로 조종기 어댑터 포트를 지정하세요." >&2
   exit 1
 fi

@@ -19,8 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-import hand_follow as hf
-from hand_follow import ARM, HERE, JLIM, HandFollow, fk, run
+from hand_follow import ARM, HERE, HOME_SPEED, JLIM, HandFollow, fk, run
 
 
 def solve_ik(p_target, q2, q3, iters=40):
@@ -106,7 +105,7 @@ class HandTeleop(HandFollow):
         if self.cpp:
             return self.send_observation(raw_center, raw_size, now, dt, absent, hold)
         if absent:
-            for f in (self.fx, self.fy, self.fs):
+            for f in (self.fx, self.fy):   # 손 크기 필터(fs)는 여기서 쓰지 않음
                 f.reset()
         if self.a.smooth > 0:
             center = (self.fx(raw_center[0], now), self.fy(raw_center[1], now))
@@ -151,7 +150,7 @@ def main():
     ap.add_argument("--pub-eps", type=float, default=0.001)
     ap.add_argument("--horizon", type=float, default=0.05)
     ap.add_argument("--home-confirm", type=int, default=10, help="검지 제스처 인정 연속 프레임 수")
-    ap.add_argument("--home-speed", type=float, default=hf.HOME_SPEED)
+    ap.add_argument("--home-speed", type=float, default=HOME_SPEED)
     ap.add_argument("--confirm", type=int, default=4, help="주먹/펴기/정지 인정 연속 프레임 수")
     ap.add_argument("--log", default=None)
     ap.add_argument("--cpp", action="store_true",

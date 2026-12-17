@@ -9,10 +9,6 @@ namespace mr_crab
 
 namespace
 {
-constexpr double kPi = 3.14159265358979323846;
-
-double clamp(double v, double lo, double hi) {return std::min(std::max(v, lo), hi);}
-
 double norm2(double x, double z) {return std::sqrt(x * x + z * z);}   // numpy.linalg.norm 과 같은 계산
 
 /// 데드존 밖 초과분만 쓰고 ±1 로 제한 (hand_teleop.py 의 _dz)
@@ -21,8 +17,6 @@ double dz_map(double v, double dead)
   v = std::fabs(v) < dead ? 0.0 : v - std::copysign(dead, v);
   return clamp(v / (1.0 - dead), -1.0, 1.0);
 }
-
-bool in_range(double v, Range r) {return r.lo <= v && v <= r.hi;}
 }  // namespace
 
 IkResult solve_ik(Vec2 target, double q2, double q3, int iters)
@@ -65,7 +59,7 @@ void TeleopController::set_pose(const Joints & q0)
 
 bool TeleopController::try_dz(double d, Joints & cand, bool check_elbow) const
 {
-  const IkResult r = solve_ik({p4_0_.x + 0.0, p4_0_.z + d}, target_[1], target_[2]);
+  const IkResult r = solve_ik({p4_0_.x, p4_0_.z + d}, target_[1], target_[2]);
   cand = {0.0, r.q2, r.q3, phi0_ - r.q2 - r.q3};
   if (!r.ok || !in_range(cand[1], kJoint2) || !in_range(cand[2], kJoint3) || !in_range(cand[3], kJoint4)) {
     return false;

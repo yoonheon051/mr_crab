@@ -21,7 +21,7 @@ OPEN = 0.019
 CLOSE = -0.006
 
 home = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'home.json')))
-names = list(home)
+names = list(home)   # 관절 순서 = home.json 에 적힌 순서 (joint1~4 순서여야 한다. C++ dance 는 항상 joint1~4)
 HOME = [home[n] for n in names]
 
 # (joint1, joint2, joint3, joint4). joint2/3은 테이블에 닿지 않도록 위쪽 자세 위주로 제한.

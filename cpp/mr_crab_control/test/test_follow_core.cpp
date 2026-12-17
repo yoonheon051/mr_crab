@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 #include <map>
 #include <string>
 
+#include "check.hpp"
 #include "mr_crab_control/dance_core.hpp"
 #include "mr_crab_control/follow_core.hpp"
 #include "mr_crab_control/go_home_core.hpp"
@@ -15,10 +15,6 @@
 
 namespace
 {
-int g_fail = 0;
-#define CHECK(cond) do {if (!(cond)) {std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_fail;}} while (0)
-#define CHECK_NEAR(a, b, tol) do {const double a_ = (a), b_ = (b); if (!(std::fabs(a_ - b_) <= (tol))) { \
-  std::printf("FAIL %s:%d: %s = %.10g, expected %.10g\n", __FILE__, __LINE__, #a, a_, b_); ++g_fail;}} while (0)
 
 using namespace mr_crab;
 
@@ -293,7 +289,7 @@ void test_plan_home()
 // ── dance ──
 void test_dance_plan()
 {
-  const Pose4 home{0.0399, -2.0571, 1.5278, 0.7225};
+  const Joints home{0.0399, -2.0571, 1.5278, 0.7225};
   const auto steps = default_choreography(home);
   CHECK(steps.size() == 20);
   CHECK(!steps.back().grip.has_value());   // 마지막 홈 복귀에서는 그리퍼를 건드리지 않는다
@@ -306,7 +302,7 @@ void test_dance_plan()
     CHECK(kJoint4.lo <= st.pose[3] && st.pose[3] <= kJoint4.hi);
     if (st.grip) {CHECK(*st.grip == kGripOpen || *st.grip == kGripClose);}
   }
-  const Pose4 ready{0.0, -1.0, 1.0, 0.0};
+  const Joints ready{0.0, -1.0, 1.0, 0.0};
   const DancePlan plan = plan_dance(steps, ready);
   CHECK(plan.points.size() == 20);
   CHECK(plan.grips.size() == 19);
@@ -344,10 +340,5 @@ int main()
   test_parse_pose_json();
   test_plan_home();
   test_dance_plan();
-  if (g_fail) {
-    std::printf("%d 개 실패\n", g_fail);
-    return 1;
-  }
-  std::printf("모두 통과\n");
-  return 0;
+  return mr_crab_test::check_summary();
 }

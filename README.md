@@ -139,7 +139,7 @@ hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세�
 
 ### 관절 안전 범위
 
-관절 목표를 자를 때 쓰는 범위입니다(rad, 그리퍼는 m). 대시보드 슬라이더는 전부, hand_follow / hand_teleop(Python·C++ 모두)은 joint2~4를 씁니다(joint1은 각자의 `--pan-range`로 제한).
+관절 목표를 자를 때 쓰는 범위입니다(rad, 그리퍼는 m). 대시보드 슬라이더는 전부, hand_follow / hand_teleop(Python·C++ 모두)과 rc100_teleop은 joint2~4를 씁니다(joint1은 각자의 `--pan-range`·`pan_min/pan_max`로 제한).
 
 | 관절 | 범위 |
 |---|---|

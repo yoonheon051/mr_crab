@@ -8,7 +8,8 @@
 //
 // 버튼 배치·안전 규칙은 rc100_core.hpp 머리말. 매개변수:
 //   device (/dev/ttyUSB0), baud (57600), pose_file (ready.json 경로, 비우면 4번 버튼 끔), dry_run (false: 팔에 안 보냄),
-//   rate (50 Hz), horizon (0.1 s), yaw_speed, lin_speed, pan_sign, min_height, max_lead, timeout, avoid_elbow, elbow_stop
+//   rate (50 Hz), horizon (0.1 s), yaw_speed, lin_speed, pan_min, pan_max, pan_sign, min_height, max_lead, timeout,
+//   avoid_elbow, elbow_stop
 #include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <control_msgs/action/gripper_command.hpp>
@@ -28,6 +30,7 @@
 #include <std_msgs/msg/u_int16.hpp>
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
+#include "mr_crab_control/dance_core.hpp"   // kGripOpen, kGripClose
 #include "mr_crab_control/go_home_core.hpp"
 #include "mr_crab_control/rc100_core.hpp"
 #include "mr_crab_control/ros_common.hpp"
@@ -36,8 +39,6 @@ using GripperCommand = control_msgs::action::GripperCommand;
 
 namespace
 {
-constexpr double kGripOpen = 0.019, kGripClose = -0.006;   // hand_follow.py · dance.py 와 같은 값 (m)
-
 speed_t baud_constant(int baud)
 {
   switch (baud) {
@@ -69,8 +70,11 @@ public:
     const double rate = declare_parameter<double>("rate", 50.0);
     const std::string pose_file = declare_parameter<std::string>("pose_file", "");
     if (!pose_file.empty()) {
+      mr_crab::PoseList file;
+      mr_crab::Joints q{};
       std::string err;
-      if (mr_crab::load_pose_file(pose_file, pose_, err)) {
+      if (mr_crab::load_pose_file(pose_file, file, err) && mr_crab::pose_to_joints(file, q, err)) {
+        pose_ = q;
         RCLCPP_INFO(get_logger(), "시작 자세(4번 버튼): %s", pose_file.c_str());
       } else {
         RCLCPP_WARN(get_logger(), "자세 파일을 못 읽어 4번 버튼을 끕니다: %s", err.c_str());
@@ -181,11 +185,7 @@ private:
     buttons_pub_->publish(m);
   }
 
-  void on_joints(const sensor_msgs::msg::JointState & m)
-  {
-    joints_.update(m);
-    for (size_t i = 0; i < m.name.size() && i < m.position.size(); ++i) {state_[m.name[i]] = m.position[i];}
-  }
+  void on_joints(const sensor_msgs::msg::JointState & m) {joints_.update(m);}
 
   void tick()
   {
@@ -223,28 +223,28 @@ private:
   /// pose_file 자세로 이동 (go_home 과 같은 규칙으로 시간을 정함: 가장 많이 움직이는 관절이 0.35 rad/s)
   void move_to_pose()
   {
-    if (pose_.empty()) {
+    if (!pose_) {
       RCLCPP_WARN(get_logger(), "자세 파일이 없어 4번 버튼을 무시합니다 (pose_file 매개변수).");
       return;
     }
-    if (!mr_crab::has_all_joints(pose_, state_)) {
+    const mr_crab::Joints * cur = joints_.get();
+    if (!cur) {
       RCLCPP_WARN(get_logger(), "joint_states 를 아직 다 받지 못해 자세 이동을 건너뜁니다.");
       return;
     }
-    const mr_crab::HomePlan plan = mr_crab::plan_home(pose_, state_);
+    mr_crab::PoseList pose;
+    std::map<std::string, double> state;
+    for (int j = 0; j < 4; ++j) {
+      pose.emplace_back(mr_crab::kArmJoints[j], (*pose_)[j]);
+      state[mr_crab::kArmJoints[j]] = (*cur)[j];
+    }
+    const mr_crab::HomePlan plan = mr_crab::plan_home(pose, state);
     if (plan.already_home) {
       RCLCPP_INFO(get_logger(), "이미 시작 자세입니다.");
       return;
     }
-    mr_crab::Joints target{};
-    for (int j = 0; j < 4; ++j) {
-      target[j] = state_.count(mr_crab::kArmJoints[j]) ? state_.at(mr_crab::kArmJoints[j]) : 0.0;
-      for (const auto & kv : pose_) {
-        if (kv.first == mr_crab::kArmJoints[j]) {target[j] = kv.second;}
-      }
-    }
     RCLCPP_INFO(get_logger(), "시작 자세로 이동 (%.1f초)", plan.duration);
-    send(target, plan.duration);
+    send(*pose_, plan.duration);
     moving_until_ = mono_now() + plan.duration + 0.2;
   }
 
@@ -280,8 +280,7 @@ private:
   mr_crab::JogController jog_;
   mr_crab::Rc100Parser parser_;
   mr_crab::JointCache joints_;
-  std::map<std::string, double> state_;
-  mr_crab::PoseList pose_;
+  std::optional<mr_crab::Joints> pose_;   // 4번 버튼으로 갈 자세 (pose_file)
   std::string device_;
   int baud_ = 57600;
   bool dry_run_ = false;

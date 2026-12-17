@@ -1,7 +1,8 @@
 #!/bin/bash
 # 다른 터미널에서 bringup.sh를 안전하게 종료(홈 이동 후 종료)시키고, 끝나면 알림을 띄운다.
-STATUS=/tmp/mr_crab_home_status
-PIDFILE=/tmp/mr_crab_bringup.pid
+source "$(dirname "$0")/env.sh"
+STATUS="$MR_CRAB_HOME_STATUS"
+PIDFILE="$MR_CRAB_PIDFILE"
 PID="$(cat "$PIDFILE" 2>/dev/null)"
 if [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
   echo "실행 중인 bringup.sh가 없습니다."
