@@ -4,9 +4,17 @@
 # 홈 이동은 go_home.py. GO_HOME_CPP=1 ./bringup.sh 이면 C++ go_home (./build_cpp.sh 로 빌드한 경우).
 # 웹캠(C270) 노드(usb_cam)도 함께 띄운다: /camera1/image_raw. 끄려면 OMX_CAM=0 ./bringup.sh, 다른 카메라는 OMX_CAM=/dev/videoN ./bringup.sh
 # 관절 각도 + 카메라 영상 + 터미널이 있는 웹 대시보드(dashboard.py)도 띄우고 브라우저 창을 연다. 끄려면 OMX_DASH=0 ./bringup.sh (포트: OMX_DASH_PORT, 기본 8765)
+# OMX_SIM=1 (./sim.sh): 로봇 없이 가짜 하드웨어(use_mock_hardware, 명령을 그대로 현재 위치로 돌려줌)와 RViz 로 띄운다.
+#   웹캠은 OMX_CAM 을 줄 때만, RViz 는 OMX_RVIZ=0 이면 끈다. 대시보드·종료 때 홈 이동·stop.sh 는 실물과 같다.
 source "$(dirname "$0")/_run.sh"   # DIR(이 폴더)도 정해 준다
 PIDFILE="$MR_CRAB_PIDFILE"
 echo $$ > "$PIDFILE"   # stop.sh가 이 프로세스를 찾는 데 쓴다
+
+SIM_ARGS=()
+if [ "${OMX_SIM:-0}" = 1 ]; then
+  SIM_ARGS=(use_mock_hardware:=true "start_rviz:=$([ "${OMX_RVIZ:-1}" = 0 ] && echo false || echo true)")
+  echo "[bringup] 시뮬레이션: 가짜 하드웨어로 띄웁니다 (로봇 없음)."
+fi
 
 # launch를 별도 세션(setsid)으로 띄워서 Ctrl+C가 launch에 바로 전달되지 않게 한다.
 # 비대화형 셸의 백그라운드 자식은 SIGINT가 무시된 채 시작되므로 python으로 기본 동작을 복원한 뒤 exec 한다.
@@ -14,7 +22,7 @@ setsid python3 -c '
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.execvp("ros2", ["ros2"] + sys.argv[1:])
-' launch open_manipulator_bringup open_manipulator_x.launch.py port_name:=$OMX_PORT "$@" &
+' launch open_manipulator_bringup open_manipulator_x.launch.py port_name:=$OMX_PORT "${SIM_ARGS[@]}" "$@" &
 LAUNCH_PID=$!   # setsid 세션 리더이므로 PID == 프로세스 그룹 ID
 HOME_PID=""
 STOPPING=0
@@ -22,6 +30,7 @@ STOPPING=0
 # 웹캠 노드 (usb_cam). 영상은 /camera1/image_raw 토픽으로 나간다. 실패해도 bringup에는 영향 없음
 CAM_PID=""
 CAM_DEV="${OMX_CAM:-/dev/v4l/by-id/usb-046d_C270_HD_WEBCAM_200901010001-video-index0}"
+[ "${OMX_SIM:-0}" = 1 ] && CAM_DEV="${OMX_CAM:-0}"   # 시뮬레이션은 웹캠을 줄 때만 (hand_teleop 시험 등)
 if [ "$CAM_DEV" != "0" ]; then
   CAM_REAL="$(readlink -f "$CAM_DEV")"   # usb_cam은 심볼릭 링크를 못 풀어서 실제 경로로 넘긴다
   if [ -e "$CAM_REAL" ]; then

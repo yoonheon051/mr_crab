@@ -9,6 +9,7 @@ OpenManipulator-X를 ROS 2 Jazzy에서 켜고, 끄고, 움직이는 스크립트
 | `fastdds_shm.xml` | FastDDS 공유메모리 세그먼트를 키운 설정 (env.sh가 적용). 카메라 영상 프레임 유실 방지 |
 | `env.sh` | ROS 2 환경 설정 (Jazzy, FastDDS, 로컬호스트 디스커버리, 포트 `/dev/ttyACM0`). `.bashrc`는 건드리지 않음 |
 | `bringup.sh` | 하드웨어 bringup. 종료 시 홈 자세로 이동한 뒤 종료 |
+| `sim.sh` | 로봇 없이 시뮬레이션 bringup (가짜 하드웨어 + RViz + 대시보드). [아래](#로봇-없이-시뮬레이션으로-실행하기) |
 | `dashboard.py` / `dashboard.html` / `dashboard_rc.sh` | 웹 대시보드(관절 각도 + 카메라 영상 + 터미널). bringup이 자동으로 띄움 |
 | `hand_follow.sh` / `hand_follow.py` | 손 따라가기: 손바닥이 카메라 중앙에 오도록 관절을 움직이고, 주먹이면 그리퍼를 닫음 |
 | `hand_follow_cpp.sh` / `cpp/mr_crab_control/` | 손 따라가기의 제어 부분을 C++ 노드(`hand_follow_controller`)로 돌림. 팔꿈치 특이점 앞에서 앞뒤 이동을 멈춤. [아래](#손-따라가기-c-제어--팔꿈치-특이점-감속) 참고 |
@@ -25,7 +26,7 @@ OpenManipulator-X를 ROS 2 Jazzy에서 켜고, 끄고, 움직이는 스크립트
 | `music_beats.py` / `music_dance` | 음악 박자·세기에 맞춰 춤추기. 곡 분석은 Python(librosa), 안무·실행은 C++. [아래](#음악에-맞춰-춤추기-music_dance) |
 | `moveit.sh` | MoveIt 실행 (bringup이 켜진 상태에서) |
 | `gripper_reboot.sh` | 그리퍼 모터 재부팅 (bringup은 꺼 둔 상태에서) |
-| `_run.sh` | 공통부: `dialout` 그룹이 셸에 없으면 `sg`로 다시 실행하고 `env.sh`를 source |
+| `_run.sh` | 공통부: `dialout` 그룹이 셸에 없으면 `sg`로 다시 실행하고(시뮬레이션은 건너뜀) `env.sh`를 source |
 | `models/hand_landmarker.task` | 손 인식 모델 (MediaPipe). hand_follow·hand_teleop이 씀 |
 
 ## 동작 흐름
@@ -120,6 +121,20 @@ hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세�
    python3 go_home.py   # 홈 자세로 이동 (C++ 판: ros2 run mr_crab_control go_home home.json)
    python3 dance.py     # 춤 (약 22초, 끝나면 홈으로 복귀. C++ 판: ros2 run mr_crab_control dance home.json)
    ```
+
+### 로봇 없이 시뮬레이션으로 실행하기
+
+로봇이 없으면 2단계의 `./bringup.sh` 대신 `./sim.sh`를 실행합니다. ROBOTIS launch의 가짜 하드웨어(`use_mock_hardware:=true`, ros2_control mock)로 뜨고 RViz 창이 열립니다. 컨트롤러·토픽·액션 이름이 실물과 같아서 3단계의 명령과 대시보드, `music_dance`, `hand_teleop`을 그대로 쓸 수 있습니다. 직렬 포트를 쓰지 않으므로 `dialout` 그룹도 필요 없습니다.
+
+```bash
+./sim.sh                        # 가짜 하드웨어 + RViz + 대시보드
+OMX_RVIZ=0 ./sim.sh             # RViz 없이 (대시보드로만 보기)
+OMX_CAM=/dev/video0 ./sim.sh    # 웹캠도 (hand_teleop 을 노트북 웹캠으로 시험)
+```
+
+- 켜지면 실물처럼 bringup 자세(`ready.json`)로 가고, Ctrl+C나 `./stop.sh`로 끄면 홈 자세로 간 뒤 종료합니다(종료 경로도 시험할 수 있음).
+- **물리가 없습니다.** 보낸 명령이 그대로 현재 위치가 되므로 궤적 모양·타이밍·관절 범위·그리퍼 일정은 확인할 수 있지만, 모터 토크·관성·충돌·물체 잡기는 확인할 수 없습니다. 실물로 옮길 때는 속도·진폭을 낮춰 시작하세요.
+- 웹캠은 `OMX_CAM`을 줄 때만 켭니다. `hand_follow`는 카메라가 팔에 달려 함께 움직이는 구조라 시뮬레이션에서는 맞지 않고, 카메라가 고정인 `hand_teleop`은 그대로 됩니다.
 
 ## 끄는 법
 
@@ -335,7 +350,7 @@ ros2 run mr_crab_control music_dance metro.csv
 - **속도**: 각 층의 진폭을 템포에 맞춰 줄이고, 점마다 관절 변화량도 한 번 더 잘라 모든 관절이 `max_speed`(1.5 rad/s) 이하로 움직입니다. 모든 자세가 [관절 안전 범위](#관절-안전-범위) 안이고 팔꿈치 특이점에서 멉니다(joint3 > 0).
 - 매개변수: `amp`(0.6, 동작 크기 0~1), `max_speed`(1.5), `latency`(0.1초, 음악을 튼 뒤 소리가 나기까지. 소리가 늦게 들리면 키움), `mute`(false), `gripper`(true).
 - 곡이 길어서 dance와 달리 **Ctrl+C를 누르면 궤적을 취소해 그 자리에서 멈추고** 음악도 끕니다(130으로 종료). 끝나면 기준 자세에서 멈추고, 홈으로 가려면 `go_home`을 이어서 실행하세요. 종료 코드는 dance와 같습니다.
-- 확인: `music_beats.py`의 분석 시험(cheolpuduck 시험을 옮김, numpy가 있으면 numpy 구현과 값 비교), C++ 단위 시험(박자 파일, 층, 70~140 BPM·비트 흔들림에서 속도·범위·그리퍼), `compare_with_python.py`(Python이 쓴 박자 파일 → C++ 궤적, 96/128/170 BPM). **실제 로봇·시뮬레이션에서는 아직 돌려 보지 않았습니다.** 물리 없는 가짜 하드웨어(`open_manipulator_x.launch.py use_mock_hardware:=true`)로 RViz에서 먼저 보는 것을 권합니다.
+- 확인: `music_beats.py`의 분석 시험(cheolpuduck 시험을 옮김, numpy가 있으면 numpy 구현과 값 비교), C++ 단위 시험(박자 파일, 층, 70~140 BPM·비트 흔들림에서 속도·범위·그리퍼), `compare_with_python.py`(Python이 쓴 박자 파일 → C++ 궤적, 96/128/170 BPM). **실제 로봇·시뮬레이션에서는 아직 돌려 보지 않았습니다.** [`./sim.sh`](#로봇-없이-시뮬레이션으로-실행하기)로 RViz에서 먼저 보는 것을 권합니다.
 
 ## RC-100 조종기로 움직이기 (rc100_teleop)
 
