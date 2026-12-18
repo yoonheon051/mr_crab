@@ -10,6 +10,7 @@
 #include "mr_crab_control/dance_core.hpp"
 #include "mr_crab_control/follow_core.hpp"
 #include "mr_crab_control/go_home_core.hpp"
+#include "mr_crab_control/music_core.hpp"
 #include "mr_crab_control/omx_planar.hpp"
 #include "mr_crab_control/teleop_core.hpp"
 
@@ -324,6 +325,128 @@ void test_dance_plan()
   CHECK(plan_dance(steps, ready, slow).total > plan.total);
 }
 
+// ── music dance ──
+/// 메트로놈 박자 지도 (music_beats.py --bpm 과 같은 모양). jitter 로 비트 간격을 흔들 수 있다
+BeatMap metronome_map(double bpm, double seconds, double jitter = 0.0)
+{
+  BeatMap bm;
+  bm.tempo = bpm;
+  bm.duration = seconds;
+  unsigned seed = 7;
+  for (double t = 1.0; t < seconds - 0.5; t += 60.0 / bpm) {
+    seed = seed * 1103515245u + 12345u;
+    const double r = (static_cast<double>((seed >> 8) % 1000) / 1000.0 - 0.5) * 2 * jitter;
+    bm.beats.push_back(t + r);
+  }
+  for (double t = 0; t <= seconds + 1e-9; t += 0.5) {
+    bm.energy_t.push_back(t);
+    bm.energy.push_back(t < seconds / 3 ? 0.2 : t < 2 * seconds / 3 ? 0.6 : 1.0);
+  }
+  return bm;
+}
+
+void test_beat_file()
+{
+  BeatMap bm;
+  std::string err;
+  CHECK(parse_beat_file("audio,/tmp/s.mp3\r\ntempo,120\nduration,3\nhalf_time,0\nbeat,1.0\nbeat,1.5\nbeat,2.0\nbeat,2.5\n"
+    "energy,0,0.1\nenergy,3,1.5\n", bm, err));
+  CHECK(bm.audio == "/tmp/s.mp3" && bm.beats.size() == 4 && bm.energy.back() == 1.0);   // 세기는 0~1 로 자름
+  // cheolpuduck test_beat_at_interpolates_and_extrapolates 와 같은 값
+  CHECK_NEAR(bm.beat_at(1.0), 0, 0);
+  CHECK_NEAR(bm.beat_at(1.25), 0.5, 1e-12);
+  CHECK_NEAR(bm.beat_at(2.5), 3, 1e-12);
+  CHECK_NEAR(bm.beat_at(0.5), -1, 1e-12);
+  CHECK_NEAR(bm.beat_at(3.0), 4, 1e-12);
+  CHECK_NEAR(bm.energy_at(1.5), 0.1 + 0.9 * 0.5, 1e-12);
+  CHECK_NEAR(bm.energy_at(-1), 0.1, 0);
+  for (const char * bad : {"tempo,120\nbeat,1\nbeat,2\n", "tempo,120\nduration,3\nbeat,1\n",
+      "tempo,120\nduration,3\nbeat,2\nbeat,1\n", "tempo,x\nduration,3\nbeat,1\nbeat,2\n",
+      "tempo,120\nduration,3\nbeat,1\nbeat,2\nfoo,1\n", "tempo,120\nduration,3\nbeat,1\nbeat,2\nenergy,1\n"})
+  {
+    err.clear();
+    CHECK(!parse_beat_file(bad, bm, err));
+    CHECK(!err.empty());
+  }
+}
+
+void test_music_layers()
+{
+  double n, s, b;
+  MusicDancer::layers(0.0, n, s, b);
+  CHECK(n == 0.4 && s == 0.0 && b == 0.0);   // cheolpuduck: 조용하면 끄덕이기만
+  MusicDancer::layers(1.0, n, s, b);
+  CHECK(n == 1.0 && s == 1.0 && b == 1.0);
+  MusicDanceParams p;
+  p.amp = 1.0;
+  const MusicDancer d(p, 60);
+  // 60 BPM: 흔들기(4박 주기)는 상한에 안 걸리고, 끄덕이기(1박 주기)는 1.5 rad/s 에 맞춰 줄어든다
+  CHECK_NEAR(d.sway_amp, 0.8, 1e-12);
+  CHECK_NEAR(d.bounce_amp, 0.3, 1e-12);
+  CHECK_NEAR(d.nod_amp, (1.5 - 0.5 * 0.3 * kPi) / (2 * kPi), 1e-12);
+  CHECK(d.pose(0.7, 1.0, 0.0) == kMusicBase);   // 게인 0 이면 기준 자세
+  const Joints quiet = d.pose(0.5, 0.0, 1.0), loud = d.pose(0.5, 1.0, 1.0);
+  CHECK(quiet[0] == kMusicBase[0] && quiet[2] == kMusicBase[2]);   // 조용하면 흔들기·바운스 없음
+  CHECK(loud[0] != kMusicBase[0] && loud[2] != kMusicBase[2]);
+  const MusicDancer fast(p, 180);   // 빠른 곡: 진폭을 줄여 속도 상한을 지킨다
+  CHECK(fast.nod_amp < d.nod_amp);
+}
+
+void test_music_plan()
+{
+  const Joints ready{0.0, -1.0, 1.0, 0.0};
+  MusicDanceParams p;
+  p.amp = 1.0;
+  for (double bpm : {70.0, 100.0, 128.0, 140.0}) {
+    for (double jitter : {0.0, 0.02}) {
+      const BeatMap bm = metronome_map(bpm, 30, jitter);
+      const MusicPlan mp = plan_music_dance(bm, ready, p);
+      const DancePlan & plan = mp.plan;
+      // 접근 후 곡 시작, 끝은 곡 길이
+      CHECK_NEAR(plan.points.front().t, 1.5, 1e-12);   // 0.2 rad / 0.6 rad/s < 최소 1.5 s
+      CHECK(plan.total >= mp.song_start + bm.duration - 1e-9);
+      CHECK(plan.total < mp.song_start + bm.duration + 1.0);
+      CHECK(plan.points.back().pose == kMusicBase);    // 끝나면 기준 자세
+      // 모든 자세가 관절 안전 범위 안이고 팔꿈치 특이점에서 멀다
+      double qmin1 = 9, qmax1 = -9;
+      for (size_t k = 1; k < plan.points.size(); ++k) {
+        const Joints & q = plan.points[k].pose;
+        CHECK(plan.points[k].t > plan.points[k - 1].t);
+        CHECK(kJoint2.lo <= q[1] && q[1] <= kJoint2.hi);
+        CHECK(kJoint3.lo <= q[2] && q[2] <= kJoint3.hi);
+        CHECK(kJoint4.lo <= q[3] && q[3] <= kJoint4.hi);
+        CHECK(elbow_index(q[2]) > 0.5);
+        qmin1 = std::min(qmin1, q[0]);
+        qmax1 = std::max(qmax1, q[0]);
+      }
+      CHECK(qmax1 > 0.2 && qmin1 < -0.2);   // 세기가 커진 뒤에는 좌우로 흔든다
+      // 속도: 세기가 계단처럼 바뀌고(이 지도는 일부러 부드럽게 하지 않음) 비트 간격이 흔들려도 상한을 넘지 않는다
+      const double v = max_joint_speed(plan, ready);
+      CHECK(v <= p.max_speed + 1e-9);
+      // 그리퍼: 닫기·열기가 번갈아, 최소 간격 이상, 마지막은 열림
+      CHECK(plan.grips.size() > 10);
+      for (size_t k = 1; k < plan.grips.size(); ++k) {
+        CHECK(plan.grips[k].position != plan.grips[k - 1].position);
+        CHECK(plan.grips[k].t - plan.grips[k - 1].t >= p.min_grip_interval - 1e-9);
+      }
+      CHECK(plan.grips.back().position == kGripOpen);
+      if (bpm == 128.0 && jitter == 0.0) {
+        std::printf("  music dance 128 BPM 30 s: 점 %zu개, 그리퍼 %zu회, 최고 관절 속도 %.2f rad/s, joint1 %+.2f~%+.2f\n",
+          plan.points.size(), plan.grips.size(), v, qmin1, qmax1);
+      }
+    }
+  }
+  // 곡이 바로 시작하면(첫 비트 0.2 s) 곡 시각 0 보다 먼저 들어가기 시작한다
+  BeatMap early = metronome_map(120, 10);
+  for (auto & b : early.beats) {b -= 0.8;}
+  const MusicPlan mp = plan_music_dance(early, ready);
+  CHECK_NEAR(mp.song_start, 1.5 + 0.8, 1e-9);
+  // 그리퍼를 끄면 일정이 없다
+  MusicDanceParams no_grip;
+  no_grip.gripper = false;
+  CHECK(plan_music_dance(early, ready, no_grip).plan.grips.empty());
+}
+
 }  // namespace
 
 int main()
@@ -340,5 +463,8 @@ int main()
   test_parse_pose_json();
   test_plan_home();
   test_dance_plan();
+  test_beat_file();
+  test_music_layers();
+  test_music_plan();
   return mr_crab_test::check_summary();
 }

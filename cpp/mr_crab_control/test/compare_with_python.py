@@ -374,6 +374,43 @@ def compare_dance(replay, dance_path, home_path):
     return ok
 
 
+# ── music dance ──
+def check_music(replay):
+    """music_beats.py 가 쓴 박자 파일을 C++ 가 읽어 만든 춤이 안전한지 (속도·범위·그리퍼·길이)."""
+    sys.path.insert(0, str(REPO))
+    import music_beats
+    limits = [(-3.14, 3.14), (-1.5, 1.5), (-1.5, 1.4), (-1.7, 1.97)]
+    ok = True
+    for bpm, half in ((96, False), (128, False), (170, True)):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "beats.csv"
+            beats = [i * 60 / bpm + 0.6 for i in range(int(40 * bpm / 60))]
+            rms_t = [i * 0.023 for i in range(int(42 / 0.023))]
+            rms = [0.05 if t < 14 else 0.2 if t < 28 else 0.6 for t in rms_t]   # 조용 → 중간 → 크게
+            bm = music_beats.beatmap_from(beats, rms, rms_t, 42.0, bpm)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                music_beats.write(bm, f, "/tmp/song.mp3")
+            out = subprocess.run([str(replay), "music", str(path), *map(repr, READY)], capture_output=True, text=True,
+                                 check=True).stdout.splitlines()
+        rows = [line.split(",") for line in out]
+        pts = [(float(r[1]), [float(v) for v in r[2:6]]) for r in rows if r[0] == "point"]
+        grips = [(float(r[1]), float(r[2])) for r in rows if r[0] == "grip"]
+        song_start = float([r for r in rows if r[0] == "song_start"][0][1])
+        vmax, prev_t, prev = 0.0, 0.0, READY
+        for t, q in pts:
+            vmax = max(vmax, max(abs(a - b) for a, b in zip(q, prev)) / (t - prev_t))
+            prev_t, prev = t, q
+        in_range = all(lo <= q[j] <= hi for _, q in pts for j, (lo, hi) in enumerate(limits))
+        sway = max(abs(q[0]) for _, q in pts)
+        alternating = all(a[1] != b[1] and b[0] - a[0] >= 0.4 - 1e-9 for a, b in zip(grips, grips[1:]))
+        good = (bm["half_time"] == half and vmax <= 1.5 + 1e-9 and in_range and sway > 0.2 and alternating
+                and grips[-1][1] > 0 and pts[-1][0] >= song_start + 42.0 - 1e-6 and pts[-1][1] == [0.0, -0.8, 0.8, 0.3])
+        print(f"[music {bpm} BPM{' half-time' if half else ''}] 점 {len(pts)}개, 그리퍼 {len(grips)}회, "
+              f"최고 관절 속도 {vmax:.2f} rad/s, joint1 ±{sway:.2f} -> {'OK' if good else '문제'}")
+        ok &= good
+    return ok
+
+
 def main():
     default_replay = REPO / "install" / "mr_crab_control" / "lib" / "mr_crab_control" / "replay_follow"
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -408,6 +445,8 @@ def main():
             ok &= compare(f"z_range {z_range}", read(py), read(off), read(on))
     print("== dance")
     ok &= compare_dance(a.replay, a.dance, a.home)
+    print("== music dance (music_beats.py → C++)")
+    ok &= check_music(a.replay)
     print("통과" if ok else "실패")
     sys.exit(0 if ok else 1)
 

@@ -4,6 +4,7 @@
 // 사용: replay_follow follow <avoid_elbow 0|1> <max_travel> < input.csv > output.csv
 //       replay_follow teleop <avoid_elbow 0|1> <z_range>    < input.csv > output.csv
 //       replay_follow dance <home.json> <j1> <j2> <j3> <j4>   (시작 자세에서 dance 의 궤적·그리퍼 일정을 출력)
+//       replay_follow music <beats.csv> <j1> <j2> <j3> <j4>   (music_dance 의 궤적·그리퍼 일정, 같은 형식 + song_start)
 // input.csv : t,dt,x,y,size,flags,c1,c2,c3,c4[,p1,p2,p3,p4]
 //             c1~c4 는 첫 줄만 씀 (이후 팔은 아래 1차 지연 모델로 움직인다). p1~p4 는 teleop 기준 자세
 // output.csv: published,t1,t2,t3,t4,vp,vt,vd,note,elbow_s,cur_elbow_s
@@ -19,12 +20,22 @@
 #include "mr_crab_control/dance_core.hpp"
 #include "mr_crab_control/follow_core.hpp"
 #include "mr_crab_control/go_home_core.hpp"
+#include "mr_crab_control/music_core.hpp"
 #include "mr_crab_control/omx_planar.hpp"
 #include "mr_crab_control/teleop_core.hpp"
 
 namespace
 {
 /// 출력: "point,t,j1,j2,j3,j4" 줄들, "grip,t,position" 줄들, "total,t"
+void print_plan(const mr_crab::DancePlan & plan)
+{
+  for (const auto & pt : plan.points) {
+    std::printf("point,%.17g,%.17g,%.17g,%.17g,%.17g\n", pt.t, pt.pose[0], pt.pose[1], pt.pose[2], pt.pose[3]);
+  }
+  for (const auto & g : plan.grips) {std::printf("grip,%.17g,%.17g\n", g.t, g.position);}
+  std::printf("total,%.17g\n", plan.total);
+}
+
 int print_dance(int argc, char ** argv)
 {
   if (argc < 7) {
@@ -43,12 +54,26 @@ int print_dance(int argc, char ** argv)
     return 1;
   }
   const mr_crab::Joints start{std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6])};
-  const auto plan = mr_crab::plan_dance(mr_crab::default_choreography(home), start);
-  for (const auto & pt : plan.points) {
-    std::printf("point,%.17g,%.17g,%.17g,%.17g,%.17g\n", pt.t, pt.pose[0], pt.pose[1], pt.pose[2], pt.pose[3]);
+  print_plan(mr_crab::plan_dance(mr_crab::default_choreography(home), start));
+  return 0;
+}
+
+int print_music(int argc, char ** argv)
+{
+  if (argc < 7) {
+    std::fprintf(stderr, "사용: replay_follow music <beats.csv> <j1> <j2> <j3> <j4>\n");
+    return 2;
   }
-  for (const auto & g : plan.grips) {std::printf("grip,%.17g,%.17g\n", g.t, g.position);}
-  std::printf("total,%.17g\n", plan.total);
+  mr_crab::BeatMap bm;
+  std::string err;
+  if (!mr_crab::load_beat_file(argv[2], bm, err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  const mr_crab::Joints start{std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6])};
+  const auto mp = mr_crab::plan_music_dance(bm, start);
+  print_plan(mp.plan);
+  std::printf("song_start,%.17g\n", mp.song_start);
   return 0;
 }
 }  // namespace
@@ -56,6 +81,7 @@ int print_dance(int argc, char ** argv)
 int main(int argc, char ** argv)
 {
   if (argc > 1 && std::strcmp(argv[1], "dance") == 0) {return print_dance(argc, argv);}
+  if (argc > 1 && std::strcmp(argv[1], "music") == 0) {return print_music(argc, argv);}
   const bool teleop = argc > 1 && std::strcmp(argv[1], "teleop") == 0;
   const bool avoid = argc > 2 ? std::atoi(argv[2]) != 0 : true;
   mr_crab::Params fp;
