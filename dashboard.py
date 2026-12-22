@@ -46,7 +46,7 @@ JOINT_HZ = 15      # 관절 상태 전송 주기
 POLL_S = 0.005     # 새 영상 프레임 확인 주기 (프레임이 오면 최대 5ms 안에 전송)
 VIDEO_MAX_W = 640
 
-# 관절 소프트웨어 안전 범위 (rad / 그리퍼는 m). URDF 한계보다 좁게 잡은 값이다 (README '관절 안전 범위'). 서버에서 한 번 더 클램프한다.
+# 관절 소프트웨어 안전 범위 (rad / 그리퍼는 m). URDF 한계보다 좁게 잡은 값이다 (docs/running.md '관절 안전 범위'). 서버에서 한 번 더 클램프한다.
 ARM = ["joint1", "joint2", "joint3", "joint4"]
 LIMITS = {"joint1": (-3.14, 3.14), "joint2": (-1.5, 1.5), "joint3": (-1.5, 1.4), "joint4": (-1.7, 1.97),
           "gripper_left_joint": (-0.011, 0.02)}
