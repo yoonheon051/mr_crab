@@ -78,7 +78,7 @@ cd ~/mr_crab_ws
 
 `hand_follow`(카메라가 팔에 달려 손을 화면 중앙에 맞추는 방식)와 달리, 카메라는 **고정**이고 손의 화면 위치를 팔 자세에 직접 대응시킵니다. 카메라 지연이 제어 루프에 들어가지 않아 진동 위험이 작습니다.
 ```bash
-# RealSense 컬러 영상 켜기 (깊이는 아직 쓰지 않으므로 끔). 토픽 이름은 ros2 topic list로 확인
+# RealSense 컬러 영상 켜기 (좌우·상하만 쓰면 깊이는 필요 없으므로 끔). 토픽 이름은 ros2 topic list로 확인
 ros2 launch realsense2_camera rs_launch.py enable_depth:=false rgb_camera.color_profile:=640x480x30
 ./hand_teleop.sh --dry-run                       # 1) 인식만 확인 (기본 토픽 /camera/camera/color/image_raw)
 ./hand_teleop.sh                                 # 2) 실제 제어. C270으로 시험하려면 --topic /camera1/image_raw
@@ -86,8 +86,29 @@ ros2 launch realsense2_camera rs_launch.py enable_depth:=false rgb_camera.color_
 - 손이 화면 **가운데**면 팔은 기준 자세(`teleop_pose.json`), 손이 **좌우**로 가면 joint1이 회전(화면 끝에서 ±0.8rad, `--yaw-range`. 기준 자세에서 최대 ±1.2rad, `--pan-range`), **위아래**로 가면 끝점 높이가 변합니다(화면 끝에서 ±8cm, `--z-range`). 높이는 평면 역기구학으로 joint2·3을 풀고 joint4가 그리퍼 피치를 그대로 유지합니다. 모든 관절이 같은 비율로 동시에 움직이고(속도 `--max-speed` 0.5rad/s), [관절 안전 범위](running.md#관절-안전-범위)·최소 높이(`--min-height`)를 넘으면 그 범위 안에서 멈춥니다.
 - **방향이 반대면**: 손을 오른쪽으로 옮겼을 때 팔이 반대로 가면 `--pan-sign 1`(기본 -1, 카메라가 로봇과 같은 방향을 볼 때), 손을 올렸는데 팔이 내려가면 `--z-sign -1`. 카메라가 로봇을 마주 보는 거울 배치면 `--pan-sign 1`일 가능성이 큽니다.
 - 가운데 위치는 `--neutral-x/--neutral-y`, 가운데 허용 범위는 `--deadzone`, 반응성은 `--smooth`(클수록 빠름)로 조절합니다.
+- **앞뒤로도 움직이려면** `--depth`를 붙입니다. [앞뒤로도 움직이기](#앞뒤로도-움직이기---depth-realsense) 참고.
 - 제스처는 hand_follow와 같습니다: 주먹=그리퍼 닫기, 폄=열기, 중지·약지 접고 새끼 폄=그 자리 정지(풀면 부드럽게 다시 따라감), 검지만 폄=기준 자세로 이동.
 - 처음 손을 보면 팔은 현재 자세에서 매핑된 자세로 부드럽게 이동합니다. 손을 가운데 두고 시작하면 움직임이 가장 작습니다. 팔이 움직이는 범위를 비우고, 처음에는 `--dry-run`으로 확인하세요.
+
+### 앞뒤로도 움직이기 (--depth, RealSense)
+
+RealSense의 깊이로 손까지의 실제 거리를 재서, 손이 카메라에서 멀어지거나 가까워지면 팔 끝도 앞뒤로 움직입니다.
+```bash
+# 깊이를 컬러에 맞춰(align) 내보내게 켠다
+ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true enable_sync:=true \
+  rgb_camera.color_profile:=640x480x30 depth_module.depth_profile:=640x480x30
+ros2 topic hz /camera/camera/aligned_depth_to_color/image_raw   # 깊이가 오는지 확인
+./hand_teleop.sh --depth --dry-run      # 1) 화면의 dist 가 실제 거리와 맞는지 확인
+./hand_teleop.sh --depth                # 2) 실제 제어. C++ 제어는 ./hand_teleop_cpp.sh --depth
+```
+- **기준 거리**는 시작할 때 처음 잰 15프레임의 중앙값입니다. 손을 편한 거리에 두고 시작하세요. 직접 정하려면 `--neutral-dist 0.6`(m).
+- 손이 기준보다 **15 cm**(`--dist-range`) 멀어지거나 가까워지면 팔 끝이 앞뒤로 **6 cm**(`--x-range`) 움직입니다. 반대로 움직이면 `--x-sign -1`(카메라가 로봇을 마주 볼 때).
+- **높이가 먼저입니다.** 손의 위아래로 정한 높이는 지키고, 그 높이에서 갈 수 있는 만큼만 앞뒤로 갑니다. 더 못 가면 화면에 `x … (한계)`가 뜹니다. 손을 맨 아래로 내리면 뒤로는 4 cm쯤까지만 갑니다.
+- **거리를 못 재면** 팔은 그 앞뒤 위치를 지키고 화면에 `(no depth)`가 뜹니다. 손바닥 안쪽 12곳의 중앙값을 쓰므로 빈 화소나 배경이 조금 섞이는 것은 괜찮습니다. 0.15~1.5 m 밖은 손으로 보지 않습니다.
+- C++ 제어에서는 `--depth`와 `--depth-topic`은 그대로 쓰고, 나머지는 노드 매개변수로 줍니다: `OMX_CTRL_ARGS="-p x_range:=0.08 -p neutral_dist:=0.6" ./hand_teleop_cpp.sh --depth`.
+- **팔꿈치 특이점**: 기본 범위에서는 지표가 0.45 아래로 내려가지 않습니다. `x_range`를 크게 하면 Python 판은 팔이 완전히 펴질 수 있으니 C++ 제어를 쓰세요. 지표 0.10 앞에서 멈춥니다.
+- 로봇·카메라 없는 시험: `python3 tests/test_hand_depth.py`(만든 깊이 영상으로 거리 재기부터 팔 목표까지), `compare_with_python.py`(Python과 C++ 비교).
+- **아직 실제 RealSense와 로봇으로는 확인하지 않았습니다.**
 
 ### 손 따라 움직이기: C++ 제어
 
@@ -102,6 +123,6 @@ OMX_CTRL_ARGS="-p z_range:=0.1 -p pan_sign:=1.0" ./hand_teleop_cpp.sh   # 제어
 ```
 
 - **팔꿈치 특이점**: 손 위치를 자세에 바로 대응시키는 방식이라 감속 대신, 팔꿈치 지표가 `elbow_stop`(0.10)보다 작은 역기구학 해를 관절 안전 범위처럼 거릅니다. 그러면 기존 이분 탐색이 경계 앞의 가장 높은 자세를 고르고, 화면에 `(한계: 특이점)`이 뜹니다. 끄려면 `-p avoid_elbow:=false`.
-- 기본 범위(`z_range` 0.08)에서는 팔꿈치 지표가 0.65 아래로 내려가지 않아(13 cm에서도 0.31) **원본과 동작이 같습니다**. 범위를 크게 하면 원본도 팔이 완전히 펴집니다. 비교 스크립트의 `z_range 0.25`에서 원본은 지표 0.0000까지, C++은 0.1002에서 멈췄습니다.
+- 기본 범위(`z_range` 0.08)에서는 팔꿈치 지표가 0.63 아래로 내려가지 않아(13 cm에서도 0.31) **원본과 동작이 같습니다**. 범위를 크게 하면 원본도 팔이 완전히 펴집니다. 비교 스크립트의 `z_range 0.25`에서 원본은 지표 0.0000까지, C++은 0.1002에서 멈췄습니다.
 - 특이점 한계를 끄면 원본 `control()`과 매 프레임 같은 명령을 냅니다(`z_range` 0.08, 0.13, 0.25 모두 차이 0, `compare_with_python.py`).
 - **아직 실제 로봇으로는 확인하지 않았습니다.** 처음에는 `--dry-run`으로 화면의 `[C++] yaw … z …`를 보고, 팔 주변을 비운 뒤 손을 천천히 움직이세요.

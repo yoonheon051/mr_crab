@@ -2,11 +2,12 @@
 // test/compare_with_python.py 가 원본 hand_follow.py / hand_teleop.py 의 control() 결과와 비교할 때 쓴다.
 //
 // 사용: replay_follow follow <avoid_elbow 0|1> <max_travel> < input.csv > output.csv
-//       replay_follow teleop <avoid_elbow 0|1> <z_range>    < input.csv > output.csv
+//       replay_follow teleop <avoid_elbow 0|1> <z_range> [x_range]    < input.csv > output.csv
 //       replay_follow dance <home.json> <j1> <j2> <j3> <j4>   (시작 자세에서 dance 의 궤적·그리퍼 일정을 출력)
 //       replay_follow music <beats.csv> <j1> <j2> <j3> <j4>   (music_dance 의 궤적·그리퍼 일정, 같은 형식 + song_start)
-// input.csv : t,dt,x,y,size,flags,c1,c2,c3,c4[,p1,p2,p3,p4]
-//             c1~c4 는 첫 줄만 씀 (이후 팔은 아래 1차 지연 모델로 움직인다). p1~p4 는 teleop 기준 자세
+// input.csv : t,dt,x,y,size,flags,c1,c2,c3,c4[,p1,p2,p3,p4[,dist]]
+//             c1~c4 는 첫 줄만 씀 (이후 팔은 아래 1차 지연 모델로 움직인다). p1~p4 는 teleop 기준 자세,
+//             dist 는 손까지의 거리 (m, 못 쟀으면 0. 있으면 teleop 이 앞뒤로도 움직임)
 // output.csv: published,t1,t2,t3,t4,vp,vt,vd,note,elbow_s,cur_elbow_s
 #include <algorithm>
 #include <cstdio>
@@ -90,6 +91,7 @@ int main(int argc, char ** argv)
   if (argc > 3) {
     if (teleop) {tp.z_range = std::atof(argv[3]);} else {fp.max_travel = std::atof(argv[3]);}
   }
+  if (argc > 4 && teleop) {tp.x_range = std::atof(argv[4]);}
   mr_crab::FollowController follow(fp);
   mr_crab::TeleopController tele(tp);
 
@@ -114,6 +116,10 @@ int main(int argc, char ** argv)
     if (v.size() >= 14) {
       obs.has_pose = true;
       obs.pose = {v[10], v[11], v[12], v[13]};
+    }
+    if (v.size() >= 15) {
+      obs.has_dist = true;
+      obs.dist = v[14];
     }
     if (first) {
       cur = {v[6], v[7], v[8], v[9]};

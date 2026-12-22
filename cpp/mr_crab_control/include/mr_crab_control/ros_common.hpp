@@ -34,7 +34,7 @@ struct JointCache
   const Joints * get() const {return have == 0xF ? &q : nullptr;}
 };
 
-/// observation.data = [t, dt, x, y, size, flags(, pose1~4)] → Observation. 길이가 모자라면 false
+/// observation.data = [t, dt, x, y, size, flags(, pose1~4(, dist))] → Observation. 길이가 모자라면 false
 inline bool parse_observation(const std_msgs::msg::Float64MultiArray & m, Observation & o)
 {
   if (m.data.size() < 6) {return false;}
@@ -47,6 +47,10 @@ inline bool parse_observation(const std_msgs::msg::Float64MultiArray & m, Observ
   if (m.data.size() >= 10) {
     o.has_pose = true;
     o.pose = {m.data[6], m.data[7], m.data[8], m.data[9]};
+  }
+  if (m.data.size() >= 11) {
+    o.has_dist = true;
+    o.dist = m.data[10];
   }
   return true;
 }

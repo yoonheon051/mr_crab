@@ -62,12 +62,13 @@ def make_follow_sequence(path, secs, far_only, seed=7):
             last_t = t
 
 
-def make_teleop_sequence(path, secs, pose, seed=11):
-    """손이 화면 끝까지 좌우·위아래로 움직임 (높이 한계·이분 탐색까지 쓰이게). 놓침·정지·자세 이동 포함."""
-    rnd = random.Random(seed)
+def make_teleop_sequence(path, secs, pose, seed=11, depth=False):
+    """손이 화면 끝까지 좌우·위아래로 움직임 (높이 한계·이분 탐색까지 쓰이게). 놓침·정지·자세 이동 포함.
+    depth: 손까지의 거리도 넣는다 (0.6 m 에서 ±0.2 m, 잡음 2 mm, 가끔·한동안 못 잰 프레임 0)."""
+    rnd, rnd_d = random.Random(seed), random.Random(seed + 1)   # 따로 뽑아 depth 를 켜도 손 위치는 같게
     t, last_t, last_seen = 100.0, None, -1e9
     with open(path, "w") as f:
-        f.write("t,dt,x,y,size,flags,c1,c2,c3,c4,p1,p2,p3,p4\n")
+        f.write("t,dt,x,y,size,flags,c1,c2,c3,c4,p1,p2,p3,p4" + (",dist" if depth else "") + "\n")
         while t < 100.0 + secs:
             t += 1 / 30 + rnd.uniform(-0.004, 0.004)
             s = t - 100.0
@@ -82,8 +83,13 @@ def make_teleop_sequence(path, secs, pose, seed=11):
                     flags |= 2
                 if 30.0 < s < 31.0:
                     flags |= 4
+                dist = ""
+                if depth:
+                    lost = rnd_d.random() < 0.05 or 8.0 < s < 9.0
+                    dist = 0.6 + (0.0 if s < 1.0 else 0.2 * math.sin(0.83 * s)) + rnd_d.gauss(0, 0.002)
+                    dist = ",0" if lost else f",{dist:.6f}"
                 f.write(f"{t:.6f},{dt:.6f},{x:.6f},{y:.6f},0.2,{flags},{','.join(map(str, READY))},"
-                        f"{','.join(map(str, pose))}\n")
+                        f"{','.join(map(str, pose))}{dist}\n")
             last_t = t
 
 
@@ -166,6 +172,7 @@ def load_modules(follow_path, teleop_path):
                        ("trajectory_msgs.msg", ["JointTrajectory", "JointTrajectoryPoint"])]:
         for n in names:
             setattr(m[mod], n, _Any)
+    sys.path.insert(0, str(REPO))   # hand_teleop 이 hand_depth 를 불러온다
     mods = {}
     for name, path in (("hand_follow", follow_path), ("hand_teleop", teleop_path)):
         mod = types.ModuleType(name)
@@ -198,13 +205,16 @@ def follow_node(hf, max_travel):
     return _base_node(hf.HandFollow, hf, a)
 
 
-def teleop_node(hf, ht, pose, z_range):
+def teleop_node(hf, ht, pose, z_range, x_range=None):
     """HandTeleop, argparse 기본값. __init__ 이 하는 계산(q0, φ0, p4_0)만 따로 한다."""
     a = types.SimpleNamespace(
         neutral_x=0.5, neutral_y=0.5, deadzone=0.05, yaw_range=0.8, pan_range=1.2, pan_sign=-1.0, z_range=z_range,
         z_sign=1.0, min_height=0.05, max_speed=0.5, smooth=1.5, smooth_beta=8.0, pub_rate=30.0, pub_eps=0.001,
-        horizon=0.05, dry_run=True, log=None, no_depth=True, ref_size=None, cpp=False)
+        horizon=0.05, dry_run=True, log=None, no_depth=True, ref_size=None, cpp=False,
+        depth=x_range is not None, neutral_dist=0.0, dist_range=0.15, x_range=x_range, x_sign=1.0)
     node = _base_node(ht.HandTeleop, hf, a)
+    node.__dict__.update(dist=None, dist_f=None, neutral_dist=None, _dist_buf=[], reach=0.0,
+                         fd=hf.OneEuro(a.smooth, a.smooth_beta))
     node.home = dict(zip(hf.ARM, pose))
     node.q0 = dict(node.home)
     node.phi0 = node.q0["joint2"] + node.q0["joint3"] + node.q0["joint4"]
@@ -231,6 +241,8 @@ def run_python(node, arm, in_path, out_path):
                     cur = [q + (m - q) * k for q, m in zip(cur, cmd)]
                 node.cur = dict(zip(arm, cur))
                 node.homing = bool(flags & 4)
+                if len(rest) > 8:
+                    node.dist = float(rest[8]) or None
                 before = node.n_pub
                 node.control((float(x), float(y)), float(size), float(t), float(dt), bool(flags & 1),
                              hold=bool(flags & 2))
@@ -244,9 +256,9 @@ def run_python(node, arm, in_path, out_path):
         builtins.print = quiet
 
 
-def run_cpp(replay, mode, in_path, out_path, avoid, param):
+def run_cpp(replay, mode, in_path, out_path, avoid, *params):
     with open(in_path) as fi, open(out_path, "w", encoding="utf-8") as fo:
-        subprocess.run([str(replay), mode, "1" if avoid else "0", str(param)], stdin=fi, stdout=fo, check=True)
+        subprocess.run([str(replay), mode, "1" if avoid else "0", *map(str, params)], stdin=fi, stdout=fo, check=True)
 
 
 def read(path):
@@ -443,6 +455,13 @@ def main():
             run_cpp(a.replay, "teleop", seq, off, False, z_range)
             run_cpp(a.replay, "teleop", seq, on, True, z_range)
             ok &= compare(f"z_range {z_range}", read(py), read(off), read(on))
+        print("== hand_teleop --depth")
+        for z_range, x_range in ((0.08, 0.06), (0.08, 0.2), (0.25, 0.15)):
+            make_teleop_sequence(seq, 40.0, pose, depth=True)
+            run_python(teleop_node(hf, ht, pose, z_range, x_range), hf.ARM, seq, py)
+            run_cpp(a.replay, "teleop", seq, off, False, z_range, x_range)
+            run_cpp(a.replay, "teleop", seq, on, True, z_range, x_range)
+            ok &= compare(f"z_range {z_range}, x_range {x_range}", read(py), read(off), read(on))
     print("== dance")
     ok &= compare_dance(a.replay, a.dance, a.home)
     print("== music dance (music_beats.py → C++)")

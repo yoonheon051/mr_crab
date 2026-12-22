@@ -1,11 +1,11 @@
 name: cpp
 
-# C++ 패키지(cpp/mr_crab_control: 손 제어 노드, go_home, dance, music_dance, rc100_teleop)를 ROS 2 Jazzy 에서 빌드하고, 시험과 원본 hand_follow.py / hand_teleop.py / dance.py 와의 비교, music_beats.py 시험을 돌린다
+# C++ 패키지(cpp/mr_crab_control: 손 제어 노드, go_home, dance, music_dance, rc100_teleop)를 ROS 2 Jazzy 에서 빌드하고, 시험과 원본 hand_follow.py / hand_teleop.py / dance.py 와의 비교, music_beats.py·hand_depth.py 시험을 돌린다
 on:
   push:
-    paths: ["cpp/**", "hand_follow.py", "hand_teleop.py", "teleop_pose.json", "dance.py", "home.json", "music_beats.py", "tests/**", ".github/workflows/cpp.yml"]
+    paths: ["cpp/**", "hand_follow.py", "hand_teleop.py", "hand_depth.py", "teleop_pose.json", "dance.py", "home.json", "music_beats.py", "tests/**", ".github/workflows/cpp.yml"]
   pull_request:
-    paths: ["cpp/**", "hand_follow.py", "hand_teleop.py", "teleop_pose.json", "dance.py", "home.json", "music_beats.py", "tests/**", ".github/workflows/cpp.yml"]
+    paths: ["cpp/**", "hand_follow.py", "hand_teleop.py", "hand_depth.py", "teleop_pose.json", "dance.py", "home.json", "music_beats.py", "tests/**", ".github/workflows/cpp.yml"]
   workflow_dispatch:
 
 jobs:
@@ -32,3 +32,5 @@ jobs:
         run: python3 cpp/mr_crab_control/test/compare_with_python.py
       - name: music_beats.py
         run: python3 tests/test_music_beats.py
+      - name: hand_depth.py, hand_teleop.py --depth
+        run: python3 tests/test_hand_depth.py

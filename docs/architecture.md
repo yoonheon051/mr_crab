@@ -14,7 +14,8 @@
 | `hand_follow.sh` / `hand_follow.py` | 손 따라가기: 손바닥이 카메라 중앙에 오도록 관절을 움직이고, 주먹이면 그리퍼를 닫음 |
 | `hand_follow_cpp.sh` / `cpp/mr_crab_control/` | 손 따라가기의 제어 부분을 C++ 노드(`hand_follow_controller`)로 돌림. 팔꿈치 특이점 앞에서 앞뒤 이동을 멈춤. [손 따라가기: C++ 제어 + 팔꿈치 특이점 감속](hand-control.md#손-따라가기-c-제어--팔꿈치-특이점-감속) 참고 |
 | `build_cpp.sh` | C++ 패키지 빌드 (`--test`면 시험까지). `env.sh`가 빌드 결과(`install/`)를 자동으로 source |
-| `hand_teleop.sh` / `hand_teleop.py` | 손 따라 움직이기(참참참): **고정된 카메라**로 손의 좌우/상하 위치를 보고 로봇팔이 같이 좌우/상하로 움직임 |
+| `hand_teleop.sh` / `hand_teleop.py` | 손 따라 움직이기(참참참): **고정된 카메라**로 손의 좌우/상하 위치를 보고 로봇팔이 같이 좌우/상하로 움직임. `--depth`면 RealSense로 잰 거리로 앞뒤도 |
+| `hand_depth.py` | 깊이 영상에서 손까지의 거리를 잼 (`hand_teleop --depth`). [앞뒤로도 움직이기](hand-control.md#앞뒤로도-움직이기---depth-realsense) 참고 |
 | `hand_teleop_cpp.sh` | 손 따라 움직이기의 제어 부분을 C++ 노드(`hand_teleop_controller`)로 돌림. 팔꿈치 특이점 앞의 높이까지만 씀. [손 따라 움직이기: C++ 제어](hand-control.md#손-따라-움직이기-c-제어) 참고 |
 | `teleop_pose.json` | 텔레오퍼레이션 기준 자세(손이 화면 가운데일 때). 위아래 ±13cm 범위가 대칭이 되도록 고른 자세 |
 | `rc100_teleop.sh` / `cpp/mr_crab_control/src/rc100_teleop.cpp` | **RC-100 조종기**로 팔 움직이기 (BT-410 + USB-시리얼 어댑터). [RC-100 조종기로 움직이기 (rc100_teleop)](rc100.md#rc-100-조종기로-움직이기-rc100_teleop) 참고 |
@@ -43,7 +44,7 @@ flowchart LR
     DB <-- "웹소켓 /term: bash" --> BR
     CAM --> DB
     CAM --> HF["hand_follow.py<br/>카메라가 팔 끝"]
-    RS["RealSense 컬러 영상"] --> HT["hand_teleop.py<br/>카메라 고정"]
+    RS["RealSense 컬러·깊이"] --> HT["hand_teleop.py<br/>카메라 고정"]
     HF -- "/camera1/image_hand" --> DB
     HF & HT -- "/arm_controller/joint_trajectory" --> L
     HF & HT & DB & DN -- "그리퍼 액션" --> L
@@ -94,7 +95,7 @@ flowchart TD
     K & E & F & L & M --> N["뼈대 그린 영상<br/>/camera1/image_hand"]
 ```
 
-hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세에 바로 대응**시키는 점만 다릅니다(가운데 = `teleop_pose.json`, 좌우 → joint1, 위아래 → 끝점 높이).
+hand_teleop도 제스처 처리는 같고, 손의 **화면 위치를 팔 자세에 바로 대응**시키는 점만 다릅니다(가운데 = `teleop_pose.json`, 좌우 → joint1, 위아래 → 끝점 높이, `--depth`면 손까지의 거리 → 끝점 앞뒤).
 
 ## 특이점 계산의 출처
 
