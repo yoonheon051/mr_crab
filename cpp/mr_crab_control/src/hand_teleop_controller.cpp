@@ -4,12 +4,14 @@
 //                        ◀── /hand_teleop/controller_state (String: "yaw … z …") ──
 //   /joint_states ──▶ 이 노드
 //
-// observation.data = [t, dt, x, y, size, flags, q0_1, q0_2, q0_3, q0_4]
+// observation.data = [t, dt, x, y, size, flags, q0_1, q0_2, q0_3, q0_4(, dist)]
 //   q0 = 손이 가운데일 때의 기준 자세 (hand_teleop.py 의 --pose-file). Python 이 매번 실어 보내 검지 제스처의 목표와 늘 같다.
+//   dist = 손까지의 거리 (m, 못 쟀으면 0). hand_teleop.py --depth 일 때만 오고, 그때만 앞뒤로 움직인다.
 // 매개변수는 hand_teleop.py 의 명령행 옵션과 같은 이름(-는 _)·기본값이고, 팔꿈치 특이점 한계(avoid_elbow, elbow_stop)가 더 있다.
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
@@ -38,7 +40,7 @@ public:
     if (!log_path.empty()) {
       log_.open(log_path);
       log_ << "t,raw_x,raw_y,raw_size,x,y,size,vel_pan,vel_tilt,vel_depth,t_j1,t_j2,t_j3,t_j4,"
-        "c_j1,c_j2,c_j3,c_j4,published,elbow_s\n";
+        "c_j1,c_j2,c_j3,c_j4,published,elbow_s,dist,reach\n";
     }
     const auto & p = ctrl_.params();
     RCLCPP_INFO(get_logger(), "시작. 팔꿈치 특이점 한계 %s (경계 %.2f)", p.avoid_elbow ? "켬" : "끔", p.elbow_stop);
@@ -56,6 +58,11 @@ private:
     p.pan_sign = declare_parameter("pan_sign", p.pan_sign);
     p.z_range = declare_parameter("z_range", p.z_range);
     p.z_sign = declare_parameter("z_sign", p.z_sign);
+    p.neutral_dist = declare_parameter("neutral_dist", p.neutral_dist);
+    p.dist_range = declare_parameter("dist_range", p.dist_range);
+    p.x_range = declare_parameter("x_range", p.x_range);
+    p.x_sign = declare_parameter("x_sign", p.x_sign);
+    if (!(p.dist_range > 0)) {throw std::invalid_argument("dist_range 는 0보다 커야 합니다");}
     p.min_height = declare_parameter("min_height", p.min_height);
     p.max_speed = declare_parameter("max_speed", p.max_speed);
     p.smooth = declare_parameter("smooth", p.smooth);
@@ -84,8 +91,11 @@ private:
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000, "/joint_states 를 기다리는 중");
       return;
     }
+    if (out.ref_just_set) {
+      RCLCPP_INFO(get_logger(), "기준 거리 %.2f m 로 고정. 손이 이보다 멀어지거나 가까워지면 앞뒤로 움직입니다.", ctrl_.neutral_dist());
+    }
     if (out.elbow_limited && !was_limited_) {
-      RCLCPP_INFO(get_logger(), "팔꿈치 특이점 앞 (지표 %.3f) — 높이를 여기까지만 씁니다.", out.elbow_s);
+      RCLCPP_INFO(get_logger(), "팔꿈치 특이점 앞 (지표 %.3f) — 여기까지만 움직입니다.", out.elbow_s);
     }
     was_limited_ = out.elbow_limited;
 
@@ -106,9 +116,9 @@ private:
       const mr_crab::Joints & cur = joints_.q;
       char line[512];
       std::snprintf(line, sizeof(line),
-        "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,0.00000,0.00000,0.00000,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%d,%.5f\n",
+        "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,0.00000,0.00000,0.00000,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%d,%.5f,%.5f,%.5f\n",
         o.t, o.x, o.y, o.size, out.cx, out.cy, out.size, t[0], t[1], t[2], t[3], cur[0], cur[1], cur[2], cur[3],
-        out.publish ? 1 : 0, out.elbow_s);
+        out.publish ? 1 : 0, out.elbow_s, o.dist, ctrl_.reach());
       log_ << line;
     }
   }

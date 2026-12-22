@@ -127,6 +127,8 @@ struct Observation
   std::uint32_t flags = 0;
   bool has_pose = false;   // hand_teleop: 손이 가운데일 때의 기준 자세 (Python 의 --pose-file, 관측 data[6:10])
   Joints pose{};
+  bool has_dist = false;   // hand_teleop --depth: 깊이 카메라를 쓰는 중 (관측 data[10] 이 있음)
+  double dist = 0;         // 손까지의 거리 (m). 이번 프레임에 못 쟀으면 0
 };
 
 struct Output
@@ -137,7 +139,7 @@ struct Output
   double cx = 0.5, cy = 0.5, size = 0;   // 필터된 손 위치·크기
   double elbow_s = 1.0;      // 목표 자세의 팔꿈치 지표
   bool elbow_limited = false;   // 이번 걸음에 특이점 감속이 앞뒤 속도를 줄였거나 막음
-  bool ref_just_set = false;    // 이번에 기준 손 크기가 정해짐
+  bool ref_just_set = false;    // 이번에 기준 손 크기(hand_teleop 은 기준 거리)가 정해짐
 };
 
 class FollowController

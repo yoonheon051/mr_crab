@@ -8,7 +8,7 @@
 | 기능 | 실행 | 설명 |
 |---|---|---|
 | 손 따라가기 | `./hand_follow.sh` | 팔 끝 카메라로 손바닥을 따라가고, 주먹을 쥐면 그리퍼를 닫음 |
-| 손 따라 움직이기 | `./hand_teleop.sh` | 고정 카메라로 본 손의 좌우·상하 위치를 팔이 그대로 따라 함 |
+| 손 따라 움직이기 | `./hand_teleop.sh` | 고정 카메라로 본 손의 좌우·상하 위치를 팔이 그대로 따라 함. RealSense가 있으면 `--depth`로 앞뒤까지 |
 | 음악에 맞춰 춤추기 | `music_dance` | 곡의 박자와 세기를 분석해 안무와 그리퍼 동작을 만듦 |
 | 조종기로 움직이기 | `./rc100_teleop.sh` | RC-100 버튼으로 팔 끝과 그리퍼를 조작 |
 | 웹 대시보드 | 자동으로 켜짐 | 관절 각도 조작, 카메라 영상, 터미널 |
@@ -17,7 +17,7 @@
 - **팔꿈치 특이점 회피:** C++ 제어는 팔이 완전히 펴지기 전에 멈춥니다. 계산은 [singularity_analysis](https://github.com/yoonheon051/singularity_analysis)에서 가져와 4축 팔에 맞췄습니다([출처](docs/architecture.md#특이점-계산의-출처)).
 - **Python과 C++ 비교:** 특이점 회피를 끄면 C++ 제어가 원본 Python과 같은 명령을 내는지 CI에서 확인합니다.
 
-> **확인 상태:** C++ 판(`hand_follow_cpp`, `hand_teleop_cpp`, `go_home`, `dance`)과 `music_dance`, `rc100_teleop`은 시험만 통과했고, **아직 실제 로봇에서는 확인하지 않았습니다.**
+> **확인 상태:** C++ 판(`hand_follow_cpp`, `hand_teleop_cpp`, `go_home`, `dance`)과 `music_dance`, `rc100_teleop`, `hand_teleop --depth`는 시험만 통과했고, **아직 실제 로봇에서는 확인하지 않았습니다.**
 
 ## 구조
 
@@ -31,7 +31,7 @@ flowchart LR
     DB <-- "웹소켓 /term: bash" --> BR
     CAM --> DB
     CAM --> HF["hand_follow.py<br/>카메라가 팔 끝"]
-    RS["RealSense 컬러 영상"] --> HT["hand_teleop.py<br/>카메라 고정"]
+    RS["RealSense 컬러·깊이"] --> HT["hand_teleop.py<br/>카메라 고정"]
     HF -- "/camera1/image_hand" --> DB
     HF & HT -- "/arm_controller/joint_trajectory" --> L
     HF & HT & DB & DN -- "그리퍼 액션" --> L

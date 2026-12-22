@@ -155,15 +155,22 @@ def make_landmarker(model, running_mode):
         min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.5, min_tracking_confidence=0.5))
 
 
+def stamp_sec(m):
+    return m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+
+
 class HandFollow(Node):
     CPP_NS = "hand_follow"   # --cpp: /<CPP_NS>/observation, /<CPP_NS>/controller_state
+    LOG_EXTRA = ""           # --log 에 더 적는 열 (hand_teleop 은 손까지의 거리)
 
     def __init__(self, a):
         super().__init__("hand_follow")
         self.a = a
         self.lock = threading.Lock()
-        self.frame = None            # (seq, rgb ndarray)
+        self.frame = None            # (seq, rgb ndarray, 찍힌 시각)
         self.seq = 0
+        self.stamp = 0.0             # 지금 처리 중인 영상이 찍힌 시각 (s)
+        self.dist = None             # 이번 프레임에 잰 손까지의 거리 (m). 못 쟀거나 깊이를 안 쓰면 None
         self.cur = {}                # /joint_states
         self.target = None           # 현재 명령 중인 관절 목표. 손을 (다시) 볼 때마다 현재 위치로 다시 맞춘다
         self._grip_warn = 0.0
@@ -181,7 +188,7 @@ class HandFollow(Node):
         self.n_pub = 0
         self.log = open(a.log, "w") if a.log else None
         if self.log:
-            self.log.write("t,raw_x,raw_y,raw_size,x,y,size,vel_pan,vel_tilt,vel_depth,t_j1,t_j2,t_j3,t_j4,c_j1,c_j2,c_j3,c_j4,published\n")
+            self.log.write("t,raw_x,raw_y,raw_size,x,y,size,vel_pan,vel_tilt,vel_depth,t_j1,t_j2,t_j3,t_j4,c_j1,c_j2,c_j3,c_j4,published" + self.LOG_EXTRA + "\n")
         self._ts = 0
         self.grip_closed = False
         self.fist_n = self.open_n = 0
@@ -231,7 +238,7 @@ class HandFollow(Node):
             rgb = a if m.encoding == "rgb8" else a[:, :, ::-1]
             with self.lock:
                 self.seq += 1
-                self.frame = (self.seq, np.ascontiguousarray(rgb))
+                self.frame = (self.seq, np.ascontiguousarray(rgb), stamp_sec(m))
         except Exception as e:
             self.get_logger().warn(f"이미지 처리 실패: {e}", throttle_duration_sec=5.0)
 
@@ -410,8 +417,12 @@ class HandFollow(Node):
                            *[self.cur[j] for j in ARM])) + f",{int(published)}\n")
         return center, size, True
 
+    def measure_distance(self, lms):
+        """손까지의 거리 (m) 또는 None. 깊이 카메라를 쓰는 hand_teleop --depth 만 잰다."""
+        return None
+
     def obs_extra(self):
-        """--cpp: 관측 뒤에 붙여 보낼 값 (hand_teleop 은 기준 자세)"""
+        """--cpp: 관측 뒤에 붙여 보낼 값 (hand_teleop 은 기준 자세, --depth 면 손까지의 거리도)"""
         return []
 
     def cpp_label(self, now):
@@ -446,6 +457,7 @@ class HandFollow(Node):
         if res.hand_landmarks:
             lms = res.hand_landmarks[0]
             raw_center, curled, raw_size, flags = analyze(lms, w / h)
+            self.dist = self.measure_distance(lms)
             absent = now - self.last_seen > 0.5
             self.last_seen = now
             dt = min(now - self.last_t, 0.2) if self.last_t else 0.0
@@ -534,7 +546,7 @@ def run(a, node_cls, banner):
             if fr is None or fr[0] == last_seq:
                 time.sleep(0.003)
                 continue
-            last_seq = fr[0]
+            last_seq, node.stamp = fr[0], fr[2]
             out, label = node.step(fr[1])
             node.publish_image(out)
             now = time.monotonic()

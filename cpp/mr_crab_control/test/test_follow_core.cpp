@@ -239,6 +239,113 @@ void test_teleop_stops_before_elbow_singularity()
   CHECK(note.find("특이점") != std::string::npos);
 }
 
+/// 손까지의 거리를 dist(초) 로 주고 닫힌 루프로 돌린다. 손은 화면 (0.5, y). 돌려주는 값은 joint4 위치가 기준에서 움직인 양 (m)
+template<class F>
+Vec2 run_depth(TeleopController & c, double y, double seconds, F dist, double * min_s = nullptr)
+{
+  Joints cur = kTeleopPose, cmd = cur;
+  const double dt = 1.0 / 30;
+  for (int k = 0; k * dt < seconds; ++k) {
+    Observation o = obs_at(100.0 + k * dt, 0.2, k == 0 ? std::uint32_t{kAbsent} : 0u);
+    o.dt = k == 0 ? 0.0 : dt;
+    o.y = y;
+    o.has_pose = true;
+    o.pose = kTeleopPose;
+    o.has_dist = true;
+    o.dist = dist(k * dt);
+    for (int j = 0; j < 4; ++j) {cur[j] += (cmd[j] - cur[j]) * std::min(1.0, dt / 0.08);}
+    const Output out = c.step(o, &cur);
+    if (out.publish) {cmd = out.target;}
+    if (min_s) {*min_s = std::min(*min_s, out.elbow_s);}
+  }
+  const Vec2 p0 = fk(kTeleopPose[1], kTeleopPose[2], kTeleopPose[3]).p4, p = fk(cur[1], cur[2], cur[3]).p4;
+  CHECK_NEAR(cur[1] + cur[2] + cur[3], kTeleopPose[1] + kTeleopPose[2] + kTeleopPose[3], 2e-3);   // 피치 유지
+  return {p.x - p0.x, p.z - p0.z};
+}
+
+void test_teleop_depth_moves_forward_and_back()
+{
+  const auto step_to = [](double d) {return [d](double t) {return t < 1.0 ? 0.6 : d;};};
+  // 처음 잰 0.6 m 가 기준. 손이 dist_range 넘게 멀어지면 x_range 만큼 앞으로, 가까워지면 뒤로. 높이는 그대로
+  TeleopController a{TeleopParams{}}, b{TeleopParams{}}, still{TeleopParams{}};
+  const Vec2 fwd = run_depth(a, 0.5, 6.0, step_to(0.8)), back = run_depth(b, 0.5, 6.0, step_to(0.4));
+  CHECK_NEAR(a.neutral_dist(), 0.6, 1e-12);
+  CHECK_NEAR(fwd.x, 0.06, 1e-3);
+  CHECK_NEAR(fwd.z, 0.0, 1e-3);
+  CHECK_NEAR(back.x, -0.06, 1e-3);
+  CHECK_NEAR(back.z, 0.0, 1e-3);
+  CHECK_NEAR(run_depth(still, 0.5, 6.0, step_to(0.605)).x, 0.0, 1e-6);   // 데드존 안
+  // 방향 뒤집기, 기준 거리 직접 주기
+  TeleopParams p;
+  p.x_sign = -1.0;
+  p.neutral_dist = 0.6;
+  TeleopController flipped(p);
+  CHECK_NEAR(run_depth(flipped, 0.5, 6.0, [](double) {return 0.8;}).x, -0.06, 1e-3);
+}
+
+void test_teleop_depth_missing_and_limits()
+{
+  // 거리를 못 재면(0, NaN, inf) 마지막 위치를 지킨다
+  for (double bad : {0.0, std::nan(""), HUGE_VAL}) {
+    TeleopController c{TeleopParams{}};
+    const Vec2 p = run_depth(c, 0.5, 8.0, [bad](double t) {return t < 1.0 ? 0.6 : t < 5.0 ? 0.8 : bad;});
+    CHECK_NEAR(p.x, 0.06, 1e-3);
+    CHECK(c.note().find("no depth") != std::string::npos);
+  }
+  // 한 번도 못 쟀으면 앞뒤로는 움직이지 않고, 높이는 평소처럼 따라간다
+  TeleopController never{TeleopParams{}};
+  const Vec2 n = run_depth(never, 0.0, 6.0, [](double) {return 0.0;});
+  CHECK_NEAR(n.x, 0.0, 1e-3);
+  CHECK_NEAR(n.z, 0.08, 1e-3);
+  CHECK(never.note().find("calibrating") != std::string::npos);
+  // 손을 맨 아래로 내리고 뒤로 당기면 관절 한계에 먼저 닿는다: 높이는 지키고 뒤로는 갈 수 있는 만큼만
+  TeleopController low{TeleopParams{}};
+  const Vec2 l = run_depth(low, 1.0, 8.0, [](double t) {return t < 1.0 ? 0.6 : 0.4;});
+  CHECK_NEAR(l.z, -0.08, 1e-3);
+  CHECK(l.x < -0.005 && l.x > -0.055);
+  CHECK(low.note().find("(한계)") != std::string::npos);
+  // 앞으로 많이 뻗게 해도 팔꿈치 특이점 앞에서 멈춘다. 높이는 지킨다
+  TeleopParams p;
+  p.x_range = 0.2;
+  double min_on = 1.0, min_off = 1.0;
+  TeleopController on(p);
+  p.avoid_elbow = false;
+  TeleopController off(p);
+  const auto far = [](double t) {return t < 1.0 ? 0.6 : 0.9;};
+  const Vec2 q = run_depth(on, 0.5, 10.0, far, &min_on);
+  run_depth(off, 0.5, 10.0, far, &min_off);
+  std::printf("  teleop --depth x_range 0.2, 손 멀리: 특이점 한계 없음 최소 지표 %.4f / 있음 %.4f, 앞으로 %.1f cm (\"%s\")\n",
+    min_off, min_on, q.x * 100, on.note().c_str());
+  CHECK(min_off < 0.10);
+  CHECK(min_on >= 0.10 - 1e-9);
+  CHECK_NEAR(q.x, 0.158, 1e-3);   // 경계(지표 0.10)는 15.8 cm 와 이분 탐색 한 칸(0.8 mm) 뒤 사이
+  CHECK_NEAR(q.z, 0.0, 1e-3);
+  CHECK(on.note().find("특이점") != std::string::npos);
+}
+
+// 손을 천천히 끝까지 멀리 했다가 가까이 할 때 앞뒤 목표도 조금씩만 변해야 한다 (한계에서 튀거나 왔다 갔다 하지 않게)
+void test_teleop_depth_has_no_jumps()
+{
+  for (double y : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+    for (double range : {0.06, 0.2}) {
+      TeleopParams p;
+      p.x_range = range;
+      p.neutral_dist = 0.6;
+      TeleopController c(p);
+      double prev = 0, jump = 0, lo = 0, hi = 0;
+      run_depth(c, y, 24.0, [&](double t) {
+          jump = std::max(jump, std::fabs(c.reach() - prev));
+          prev = c.reach();
+          lo = std::min(lo, prev);
+          hi = std::max(hi, prev);
+          return 0.6 + 0.2 * std::sin(t * 2 * kPi / 24.0);
+        });
+      CHECK(hi > 0.03 && lo < -0.005);
+      CHECK(jump < 0.006);   // 손이 가장 빠를 때 한 프레임에 1.7 mm → x_range 0.2 에서 2.5 mm 남짓
+    }
+  }
+}
+
 // ── go_home ──
 void test_parse_pose_json()
 {
@@ -460,6 +567,9 @@ int main()
   test_solve_ik();
   test_teleop_maps_hand_to_pose();
   test_teleop_stops_before_elbow_singularity();
+  test_teleop_depth_moves_forward_and_back();
+  test_teleop_depth_missing_and_limits();
+  test_teleop_depth_has_no_jumps();
   test_parse_pose_json();
   test_plan_home();
   test_dance_plan();
